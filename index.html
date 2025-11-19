@@ -26,6 +26,17 @@
           top: 0;
           width: 100%;
         }
+        /* Specific styles for printing within the modal context */
+        .printable-receipt .bg-white.dark:bg-gray-800 {
+            background-color: white !important; /* Force white background for print */
+        }
+        .printable-receipt .text-black {
+            color: black !important; /* Force black text for print */
+        }
+        .printable-receipt table, .printable-receipt th, .printable-receipt td {
+            color: black !important; /* Force black text for table elements */
+            border-color: black !important; /* Ensure borders are visible */
+        }
         @page {
           size: 80mm auto; /* Common thermal printer paper width */
           margin: 0;

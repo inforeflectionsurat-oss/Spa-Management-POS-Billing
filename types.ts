@@ -1,11 +1,57 @@
+export interface ServiceCategory {
+  id: string;
+  name: string;
+  color?: string; // Hex color for badge
+  icon?: string; // Lucide icon name or base64
+  order?: number; // For drag and drop reordering
+}
+
+export interface ServiceSubCategory {
+  id: string;
+  categoryId: string;
+  name: string;
+  order?: number;
+}
+
+export interface ProductCategory { // New for products
+  id: string;
+  name: string;
+}
+
+export interface ConsumableItem {
+  productId: string;
+  quantity: number; // Quantity of this product consumed by the service
+}
+
 export interface Service {
   id: string;
   name: string;
-  price: number;
+  price: number; // This will be sellingPrice for products
   type: 'service' | 'product' | 'package';
-  stock?: number;
-  packageItems?: string[]; // Array of service/product IDs for packages
+  // Service specific fields
+  categoryId?: string; // For services
+  subCategoryId?: string; // For services
   defaultDurationMinutes?: number; // New field for service-specific duration
+  commissionType?: 'percentage' | 'fixed'; // New field
+  commissionValue?: number; // 0.0-1.0 for percentage, absolute value for fixed // New field
+  roomRequired?: boolean; // New field
+  description?: string; // New field
+  imageUrl?: string | null; // For services & products // New field
+  taxRate?: number; // Individual tax rate for service/product, overrides global VAT // New field
+  isActive: boolean; // For soft delete // New field
+  consumables?: ConsumableItem[]; // For services that consume products // New field
+
+  // Product specific fields
+  productCategoryId?: string; // Use separate category for products // New field
+  supplier?: string; // New field
+  purchasePrice?: number; // New field
+  stock?: number;
+  reorderLevel?: number; // New field for inventory
+  barcodeValue?: string; // New field
+  unit?: string; // e.g., 'ml', 'gm', 'pcs' // New field
+  expiryDate?: string | null; // YYYY-MM-DD // New field
+
+  packageItems?: string[]; // Array of service/product IDs for packages
 }
 
 export interface EmployeeAttendance {
@@ -215,6 +261,7 @@ export interface GeneralAppSettings {
   nextInvoiceNumber: number;
   enableGlobalNotifications: boolean;
   rooms: Room[]; // New field for room management
+  isTaxInclusive: boolean; // New field for tax calculation preference
 }
 
 export interface ThermalPrintSettings {
@@ -296,12 +343,14 @@ export interface BanksPaymentSettings {
   swipeWalletTransactions: SwipeWalletTransaction[];
 }
 
+// Base interface for all integrations
 export interface Integration {
   id: string;
   name: string;
   enabled: boolean;
 }
 
+// Extend Integration for specific types
 export interface TallyIntegration extends Integration {
   autoExportFinancialData: boolean;
   lastSyncDate?: string; // ISO string
@@ -318,7 +367,8 @@ export interface ShopifyIntegration extends Integration {
   orderTrackingEnabled: boolean;
 }
 
-export interface APIAndWebhooks {
+// Fix: Make APIAndWebhooks extend Integration
+export interface APIAndWebhooks extends Integration {
   apiKey: string;
   webhooks: { id: string; url: string; event: string; }[];
 }
@@ -328,6 +378,7 @@ export interface WhatsAppIntegration extends Integration {
 }
 
 export interface PaymentGatewayConfig extends Integration {
+  id: string; // Added id for consistency
   apiKey?: string;
   secretKey?: string;
 }
@@ -355,7 +406,7 @@ export interface EmailSmtpIntegration extends Integration {
 
 export interface IntegrationsSettings {
   tallyIntegration: TallyIntegration;
-  neExtensions: NEExtensions;
+  neExtensions: NEExtensions; // This is not an Integration, it's just info
   shopifyIntegration: ShopifyIntegration;
   apiAndWebhooks: APIAndWebhooks;
   whatsappIntegration: WhatsAppIntegration;

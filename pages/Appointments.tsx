@@ -1,9 +1,10 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useAppContext } from '../contexts/AppContext';
-import type { Appointment, Customer, Service } from '../types';
+import type { Appointment, Customer, Service, Invoice, Employee } from '../types';
 import Card from '../components/Card';
+import ThermalReceipt from '../components/ThermalReceipt'; // Import ThermalReceipt
 import { generateSmsContent } from '../services/geminiService';
-import { Calendar as CalendarIcon, List, Mail, Sparkles, Plus, X, RefreshCw, Edit, Ban, CheckCircle, Clock, Info, Slash, User, CircleDotDashed } from 'lucide-react';
+import { Calendar as CalendarIcon, List, Mail, Sparkles, Plus, X, RefreshCw, Edit, Ban, CheckCircle, Clock, Info, Slash, User, Sun, CalendarDays, FileDown, MessageSquare } from 'lucide-react';
 
 interface AppointmentFormState {
     customerId: string;
@@ -33,15 +34,33 @@ const initialFormState: AppointmentFormState = {
     aftercareInstructions: '',
 };
 
+type ViewMode = 'dayCalendar' | 'weekCalendar' | 'monthCalendar' | 'list';
+
+// Helper to get day name for week view
+const getDayName = (date: Date) => date.toLocaleDateString('en-US', { weekday: 'short' });
+
+// Helper to generate time slots
+const generateTimeSlots = (startHour: number, endHour: number, intervalMinutes: number) => {
+  const slots = [];
+  for (let h = startHour; h < endHour; h++) {
+    for (let m = 0; m < 60; m += intervalMinutes) {
+      slots.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+    }
+  }
+  return slots;
+};
+
+const timeSlots = generateTimeSlots(8, 20, 30); // 8 AM to 8 PM, 30-minute intervals
+
 
 const Appointments: React.FC = () => {
-    const { appointments, setAppointments, customers, services, employees, addCustomer, settings, updateAppointment, cancelAppointment, blockTimeSlot } = useAppContext();
-    const [view, setView] = useState<'calendar' | 'list'>('calendar');
+    const { appointments, setAppointments, customers, services, employees, addCustomer, settings, updateAppointment, cancelAppointment, blockTimeSlot, completeAppointmentAndGenerateInvoice } = useAppContext();
+    const [view, setView] = useState<ViewMode>('monthCalendar'); // Default to month calendar
     const [currentDate, setCurrentDate] = useState(new Date());
     const [showAddModal, setShowAddModal] = useState(false);
-    const [showEditModal, setShowEditModal] = useState(false); // New state for edit modal
+    const [showEditModal, setShowEditModal] = useState(false);
     const [newAppointment, setNewAppointment] = useState<AppointmentFormState>(initialFormState);
-    const [editingAppointmentId, setEditingAppointmentId] = useState<string | null>(null); // New state to track editing appointment
+    const [editingAppointmentId, setEditingAppointmentId] = useState<string | null>(null);
 
     const [showSmsModal, setShowSmsModal] = useState(false);
     const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
@@ -50,24 +69,22 @@ const Appointments: React.FC = () => {
     const [smsTone, setSmsTone] = useState('Friendly');
 
     const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
-    // Fix: Initialize newCustomerData with all required Customer fields
     const [newCustomerData, setNewCustomerData] = useState<Omit<Customer, 'id' | 'loyaltyPoints'>>({
         name: '',
         phone: '',
-        email: '', // Default email
-        dob: null, // Default DOB
-        gender: '', // Default gender
-        notes: '', // Default notes
-        medicalHistory: '', // Default medical history
-        photos: [], // Default photos
-        referralSource: '', // Default referral source
+        email: '',
+        dob: null,
+        gender: '',
+        notes: '',
+        medicalHistory: '',
+        photos: [],
+        referralSource: '',
         isMember: false,
     });
 
-    // State for customer search in modal
     const [customerSearch, setCustomerSearch] = useState('');
 
-    const [showBlockSlotModal, setShowBlockSlotModal] = useState(false); // New state for block slot modal
+    const [showBlockSlotModal, setShowBlockSlotModal] = useState(false);
     const [blockSlotDetails, setBlockSlotDetails] = useState({
         employeeId: '',
         roomId: '',
@@ -76,6 +93,9 @@ const Appointments: React.FC = () => {
         endTime: '18:00',
         reason: '',
     });
+
+    const [invoiceToPrint, setInvoiceToPrint] = useState<Invoice | null>(null); // State for invoice display modal
+
 
     const filteredCustomers = useMemo(() => {
         if (!customerSearch.trim()) return [];
@@ -88,7 +108,7 @@ const Appointments: React.FC = () => {
 
     const handleSelectCustomer = useCallback((customer: Customer) => {
         setNewAppointment({ ...newAppointment, customerId: customer.id });
-        setCustomerSearch(''); // Clear search to hide the suggestion list
+        setCustomerSearch('');
     }, [newAppointment]);
 
     const handleClearCustomer = useCallback(() => {
@@ -109,7 +129,7 @@ const Appointments: React.FC = () => {
         const newAppointmentEnd = new Date(newAppointmentStart.getTime() + durationMinutes * 60 * 1000);
 
         return !appointments.some(apt => {
-            if (apt.id === excludeAppointmentId) return false; // Exclude current appointment when editing
+            if (apt.id === excludeAppointmentId) return false;
 
             const existingAppointmentStart = new Date(`${apt.date}T${apt.time}`);
             const existingService = services.find(s => s.id === apt.serviceId);
@@ -127,8 +147,15 @@ const Appointments: React.FC = () => {
     }, [appointments, services, settings.generalApp.appointmentDefaultDurationMinutes]);
 
     const handleAddAppointment = useCallback(() => {
-        if (!newAppointment.customerId || !newAppointment.serviceId || !newAppointment.employeeId || !newAppointment.room) {
-            alert('Please fill all required fields: Customer, Service, Employee, and Room.');
+        const selectedService = services.find(s => s.id === newAppointment.serviceId);
+
+        if (!newAppointment.customerId || !newAppointment.serviceId || !newAppointment.employeeId) {
+            alert('Please fill all required fields: Customer, Service, and Employee.');
+            return;
+        }
+
+        if (selectedService?.roomRequired && !newAppointment.room) {
+            alert('This service requires a room. Please select a room.');
             return;
         }
 
@@ -161,7 +188,7 @@ const Appointments: React.FC = () => {
                 // Re-check availability for each recurring appointment
                 if (!checkAvailability(currentDate.toISOString().split('T')[0], newAppointment.time, duration, newAppointment.employeeId, newAppointment.room)) {
                     alert(`Cannot add all recurring appointments due to a conflict on ${currentDate.toLocaleDateString()}. Some appointments may be skipped.`);
-                    break; // Stop adding if a conflict is found
+                    break;
                 }
 
                 appointmentsToAdd.push({
@@ -207,11 +234,17 @@ const Appointments: React.FC = () => {
         }
     
         setShowAddModal(false);
-        setNewAppointment(initialFormState); // Reset form
-    }, [newAppointment, setAppointments, getServiceDuration, checkAvailability]);
+        setNewAppointment(initialFormState);
+    }, [newAppointment, setAppointments, getServiceDuration, checkAvailability, services]);
 
     const handleUpdateAppointment = useCallback(() => {
         if (!editingAppointmentId || !selectedAppointment) return;
+
+        const serviceForUpdate = services.find(s => s.id === selectedAppointment.serviceId);
+        if (serviceForUpdate?.roomRequired && !selectedAppointment.room) {
+            alert('This service requires a room. Please select a room.');
+            return;
+        }
 
         const duration = getServiceDuration(selectedAppointment.serviceId);
         if (!checkAvailability(selectedAppointment.date, selectedAppointment.time, duration, selectedAppointment.employeeId, selectedAppointment.room, editingAppointmentId)) {
@@ -224,7 +257,7 @@ const Appointments: React.FC = () => {
         setEditingAppointmentId(null);
         setSelectedAppointment(null);
         alert('Appointment updated successfully!');
-    }, [editingAppointmentId, selectedAppointment, updateAppointment, getServiceDuration, checkAvailability]);
+    }, [editingAppointmentId, selectedAppointment, updateAppointment, getServiceDuration, checkAvailability, services]);
 
     const handleChangeAppointmentStatus = useCallback((id: string, newStatus: Appointment['status'], reason?: string) => {
         const apt = appointments.find(a => a.id === id);
@@ -234,7 +267,7 @@ const Appointments: React.FC = () => {
                 notes = `${notes ? notes + '\n' : ''}Status changed to ${newStatus} on ${new Date().toLocaleString()}. Reason: ${reason || 'N/A'}`;
             }
             updateAppointment({ ...apt, status: newStatus, therapistNotes: notes });
-            if (selectedAppointment?.id === id) { // If modal is open, update selected appointment
+            if (selectedAppointment?.id === id) {
                 setSelectedAppointment(prev => prev ? { ...prev, status: newStatus, therapistNotes: notes } : null);
             }
             alert(`Appointment ${id} status changed to ${newStatus}.`);
@@ -260,10 +293,8 @@ const Appointments: React.FC = () => {
             return;
         }
         const createdCustomer = addCustomer(newCustomerData);
-        // Automatically select the new customer in the appointment form
         setNewAppointment(prev => ({ ...prev, customerId: createdCustomer.id }));
         setShowAddCustomerModal(false);
-        // Fix: Reset newCustomerData to its initial state after adding
         setNewCustomerData({
           name: '', phone: '', email: '', dob: null, gender: '', notes: '', medicalHistory: '', photos: [], referralSource: '', isMember: false,
         });
@@ -313,17 +344,16 @@ const Appointments: React.FC = () => {
             customerId: apt.customerId,
             serviceId: apt.serviceId,
             employeeId: apt.employeeId,
-            date: apt.date, // Keep original date, user will change in modal
-            time: apt.time, // Keep original time, user will change in modal
-            recurrence: 'none', // Rescheduled singular appointment
+            date: apt.date,
+            time: apt.time,
+            recurrence: 'none',
             recurrenceEndDate: '',
-            status: 'Scheduled', // Reset status to scheduled
+            status: 'Scheduled',
             room: apt.room || '',
             therapistNotes: apt.therapistNotes || '',
             aftercareInstructions: apt.aftercareInstructions || '',
         });
-        // Remove old appointment (conceptually, or change its status to 'Rescheduled')
-        cancelAppointment(apt.id, 'Rescheduled by customer'); // Using cancel function for simplicity
+        cancelAppointment(apt.id, 'Manually cancelled for reschedule');
         setShowAddModal(true);
         handleCloseEditModal();
     }, [cancelAppointment, handleCloseEditModal]);
@@ -343,7 +373,7 @@ const Appointments: React.FC = () => {
             return;
         }
         
-        const duration = (endDateTime.getTime() - startDateTime.getTime()) / (1000 * 60); // duration in minutes
+        const duration = (endDateTime.getTime() - startDateTime.getTime()) / (1000 * 60);
 
         if (!checkAvailability(blockSlotDetails.date, blockSlotDetails.startTime, duration, blockSlotDetails.employeeId, blockSlotDetails.roomId)) {
              alert('The selected employee or room is already booked in this time frame.');
@@ -357,10 +387,35 @@ const Appointments: React.FC = () => {
         });
     }, [blockSlotDetails, blockTimeSlot, checkAvailability]);
 
+    const handleGenerateInvoiceFromAppointment = useCallback(() => {
+        if (!selectedAppointment || selectedAppointment.status === 'Blocked') {
+            alert('Cannot generate invoice for a blocked slot or if no appointment is selected.');
+            return;
+        }
+        // Only allow invoice generation for non-completed, non-cancelled, non-no-show, non-blocked
+        if (['Completed', 'Cancelled', 'No-Show'].includes(selectedAppointment.status)) {
+            alert(`Invoice already generated or appointment status is '${selectedAppointment.status}'.`);
+            return;
+        }
+        if (!selectedAppointment.customerId || !selectedAppointment.serviceId || !selectedAppointment.employeeId) {
+            alert('Appointment is missing customer, service, or employee information. Cannot generate invoice.');
+            return;
+        }
 
+        const newInvoice = completeAppointmentAndGenerateInvoice(selectedAppointment.id);
+        if (newInvoice) {
+            setInvoiceToPrint(newInvoice);
+            handleCloseEditModal();
+        } else {
+            alert('Failed to generate invoice. Please check appointment details.');
+        }
+    }, [selectedAppointment, completeAppointmentAndGenerateInvoice, handleCloseEditModal]);
+
+    // Calendar & List View Logic
     const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
     const firstDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).getDay();
     const calendarDays = Array.from({ length: firstDayOfMonth }, (_, i) => <div key={`empty-${i}`} className="border dark:border-gray-700"></div>);
+    
     for (let day = 1; day <= daysInMonth; day++) {
         const dateStr = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         const dayAppointments = appointments.filter(apt => apt.date === dateStr);
@@ -415,6 +470,117 @@ const Appointments: React.FC = () => {
         }
     };
 
+    // --- Day & Week View Specific Logic ---
+    const getAppointmentsForDate = useCallback((date: Date) => {
+        const dateString = date.toISOString().split('T')[0];
+        return appointments.filter(apt => apt.date === dateString)
+                           .sort((a, b) => a.time.localeCompare(b.time));
+    }, [appointments]);
+
+    const getWeekRange = useCallback((date: Date) => {
+        const startOfWeek = new Date(date);
+        startOfWeek.setDate(date.getDate() - date.getDay()); // Sunday
+        const weekDays = Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(startOfWeek);
+            d.setDate(startOfWeek.getDate() + i);
+            return d;
+        });
+        return weekDays;
+    }, []);
+
+    const weekDays = useMemo(() => getWeekRange(currentDate), [currentDate, getWeekRange]);
+
+    const renderAppointmentBlock = useCallback((apt: Appointment, dayStartHour: number) => {
+        const service = services.find(s => s.id === apt.serviceId);
+        const customer = customers.find(c => c.id === apt.customerId);
+        const duration = getServiceDuration(apt.serviceId);
+        
+        const [aptHour, aptMinute] = apt.time.split(':').map(Number);
+        
+        // Calculate top position and height in percentages or pixels
+        // Assuming the grid spans from 8 AM to 8 PM (12 hours * 60 minutes = 720 minutes)
+        // Each slot is 30 minutes
+        const totalMinutesInView = (20 - dayStartHour) * 60; // Total displayable minutes (8 AM to 8 PM)
+        const offsetMinutes = (aptHour - dayStartHour) * 60 + aptMinute;
+
+        const top = (offsetMinutes / totalMinutesInView) * 100;
+        const height = (duration / totalMinutesInView) * 100;
+
+        const statusColorClass = appointmentStatusClasses(apt.status);
+
+        return (
+            <div
+                key={apt.id}
+                className={`absolute w-[calc(100%-4px)] left-[2px] rounded-md p-1 text-white text-xs overflow-hidden cursor-pointer shadow-md ${statusColorClass}`}
+                style={{ top: `${top}%`, height: `${height}%`, lineHeight: '1.2' }}
+                onClick={() => handleOpenAppointmentDetails(apt)}
+                title={`${apt.time} - ${customer?.name || 'Blocked'} (${service?.name || 'N/A'})`}
+            >
+                <span className="font-semibold block truncate">{apt.time} - {customer?.name || 'Blocked'}</span>
+                <span className="block truncate">{service?.name || apt.therapistNotes || ''}</span>
+            </div>
+        );
+    }, [services, customers, getServiceDuration, appointmentStatusClasses, handleOpenAppointmentDetails]);
+
+    // Handle printing once invoiceToPrint is set
+    useEffect(() => {
+        if (invoiceToPrint) {
+            const printReceipt = () => {
+                const printableContent = document.querySelector('.printable-receipt');
+                if (printableContent) {
+                    const originalBody = document.body.innerHTML;
+                    const originalTitle = document.title; // Save original title
+                    document.title = "Zenith Spa - Invoice"; // Set title for printout
+
+                    // Temporarily set body to only the receipt for printing
+                    document.body.innerHTML = printableContent.innerHTML;
+                    window.print();
+                    // Restore original body content
+                    document.body.innerHTML = originalBody;
+                    document.title = originalTitle; // Restore original title
+                    // A full page reload might be needed for a complex app to re-mount React completely
+                    // For simpler apps, React might recover after the browser restores the DOM.
+                    window.location.reload(); // Force reload to re-mount React app
+                } else {
+                    window.print(); // Fallback if printable-receipt is not found
+                }
+            };
+
+            // Small delay to ensure modal is rendered before printing
+            const timer = setTimeout(printReceipt, 100);
+            return () => clearTimeout(timer);
+        }
+    }, [invoiceToPrint]);
+
+
+    // Invoice Display Modal component (reused from Billing)
+    const InvoiceDisplayModal: React.FC<{ invoice: Invoice; onClose: () => void; }> = ({ invoice, onClose }) => (
+        <div className="fixed inset-0 bg-black bg-opacity-75 flex justify-center items-center z-50 p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl relative w-full max-w-sm overflow-hidden flex flex-col items-center">
+                <div className="p-6 w-full text-center">
+                    <h3 className="text-2xl font-bold text-green-600 mb-2">Invoice Generated!</h3>
+                    <p className="text-gray-700 dark:text-gray-300 mb-4">Invoice ID: <span className="font-semibold">{invoice.id}</span></p>
+                    <div className="printable-receipt border-t border-b border-gray-200 dark:border-gray-700 py-4 w-full">
+                        <ThermalReceipt invoice={invoice} settings={settings} services={services} employees={employees} />
+                    </div>
+                    <div className="flex flex-col space-y-3 mt-6 w-full">
+                        <button onClick={() => setInvoiceToPrint(invoice)} className="w-full bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition">
+                            Print Receipt Again
+                        </button>
+                        <button onClick={() => alert("Generating PDF (Conceptual)")} className="w-full bg-indigo-600 text-white p-3 rounded-lg font-bold hover:bg-indigo-700 transition flex items-center justify-center space-x-2">
+                            <FileDown size={20} /><span>Share as PDF</span>
+                        </button>
+                        <button onClick={() => alert("Sharing invoice via WhatsApp (Conceptual)")} className="w-full bg-green-500 text-white p-3 rounded-lg font-bold hover:bg-green-600 transition flex items-center justify-center space-x-2">
+                            <MessageSquare size={20} /><span>Share via WhatsApp</span>
+                        </button>
+                        <button onClick={onClose} className="w-full bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-gray-200 p-3 rounded-lg font-bold hover:bg-gray-400 dark:hover:bg-gray-600 transition">
+                            Done
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
 
     return (
         <div className="space-y-6">
@@ -422,8 +588,14 @@ const Appointments: React.FC = () => {
                 <h2 className="text-2xl font-bold">Appointments</h2>
                 <div className="flex items-center space-x-4">
                      <div className="flex space-x-1 p-1 bg-gray-200 dark:bg-gray-700 rounded-lg">
-                        <button onClick={() => setView('calendar')} className={`px-3 py-1 rounded-md ${view === 'calendar' ? 'bg-white dark:bg-gray-800 shadow text-teal-600' : 'text-gray-600 dark:text-gray-300'}`} aria-label="Calendar View">
-                            <span title="Calendar View"><CalendarIcon size={20} /></span>
+                        <button onClick={() => setView('dayCalendar')} className={`px-3 py-1 rounded-md ${view === 'dayCalendar' ? 'bg-white dark:bg-gray-800 shadow text-teal-600' : 'text-gray-600 dark:text-gray-300'}`} aria-label="Day View">
+                            <span title="Day View"><Sun size={20} /></span>
+                        </button>
+                        <button onClick={() => setView('weekCalendar')} className={`px-3 py-1 rounded-md ${view === 'weekCalendar' ? 'bg-white dark:bg-gray-800 shadow text-teal-600' : 'text-gray-600 dark:text-gray-300'}`} aria-label="Week View">
+                            <span title="Week View"><CalendarDays size={20} /></span>
+                        </button>
+                        <button onClick={() => setView('monthCalendar')} className={`px-3 py-1 rounded-md ${view === 'monthCalendar' ? 'bg-white dark:bg-gray-800 shadow text-teal-600' : 'text-gray-600 dark:text-gray-300'}`} aria-label="Month View">
+                            <span title="Month View"><CalendarDays size={20} /></span>
                         </button>
                         <button onClick={() => setView('list')} className={`px-3 py-1 rounded-md ${view === 'list' ? 'bg-white dark:bg-gray-800 shadow text-teal-600' : 'text-gray-600 dark:text-gray-300'}`} aria-label="List View">
                             <span title="List View"><List size={20} /></span>
@@ -440,12 +612,12 @@ const Appointments: React.FC = () => {
                 </div>
             </div>
             
-            {view === 'calendar' ? (
+            {view === 'monthCalendar' && (
                 <Card title="Appointment Calendar">
                     <div className="flex items-center justify-between mb-4">
-                        <button onClick={() => setCurrentDate(new Date(currentDate.setMonth(currentDate.getMonth() - 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">&lt; Prev</button>
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setMonth(prev.getMonth() - 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">&lt; Prev</button>
                         <h3 className="text-xl font-semibold">{currentDate.toLocaleString('default', { month: 'long', year: 'numeric' })}</h3>
-                        <button onClick={() => setCurrentDate(new Date(currentDate.setMonth(currentDate.getMonth() + 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">Next &gt;</button>
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setMonth(prev.getMonth() + 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">Next &gt;</button>
                     </div>
                     <div className="grid grid-cols-7 text-center font-semibold border-b dark:border-gray-700 pb-2">
                         <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
@@ -454,7 +626,81 @@ const Appointments: React.FC = () => {
                         {calendarDays}
                     </div>
                 </Card>
-            ) : (
+            )}
+
+            {view === 'dayCalendar' && (
+                <Card title={`Daily Schedule for ${currentDate.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}`}>
+                    <div className="flex items-center justify-between mb-4">
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setDate(prev.getDate() - 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">&lt; Prev Day</button>
+                        <button onClick={() => setCurrentDate(new Date())} className="px-3 py-1 rounded-md bg-teal-600 text-white hover:bg-teal-700">Today</button>
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setDate(prev.getDate() + 1)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">Next Day &gt;</button>
+                    </div>
+                    <div className="relative overflow-y-auto h-[500px] border dark:border-gray-700 rounded-lg">
+                        <div className="grid grid-cols-[60px_1fr] min-h-full">
+                            {/* Time labels */}
+                            <div className="sticky left-0 bg-white dark:bg-gray-800 border-r dark:border-gray-700 z-10 flex flex-col">
+                                {timeSlots.map(time => (
+                                    <div key={time} className="h-[30px] flex items-center justify-end pr-2 text-xs text-gray-500 border-b border-dashed dark:border-gray-700 -mt-[1px] last:border-b-0">
+                                        {time}
+                                    </div>
+                                ))}
+                            </div>
+                            {/* Appointments Grid */}
+                            <div className="relative h-full">
+                                {timeSlots.map((time, index) => (
+                                    <div key={index} className="h-[30px] border-b border-dashed dark:border-gray-700 last:border-b-0"></div>
+                                ))}
+                                {getAppointmentsForDate(currentDate).map(apt => renderAppointmentBlock(apt, 8))}
+                            </div>
+                        </div>
+                    </div>
+                </Card>
+            )}
+
+            {view === 'weekCalendar' && (
+                <Card title={`Weekly Schedule for ${weekDays[0].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${weekDays[6].toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`}>
+                    <div className="flex items-center justify-between mb-4">
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setDate(prev.getDate() - 7)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">&lt; Prev Week</button>
+                        <button onClick={() => setCurrentDate(new Date())} className="px-3 py-1 rounded-md bg-teal-600 text-white hover:bg-teal-700">This Week</button>
+                        <button onClick={() => setCurrentDate(prev => new Date(prev.setDate(prev.getDate() + 7)))} className="px-3 py-1 rounded-md bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600">Next Week &gt;</button>
+                    </div>
+                    <div className="relative overflow-x-auto h-[500px] border dark:border-gray-700 rounded-lg">
+                        <div className="grid grid-cols-[60px_repeat(7,1fr)] min-w-[800px]">
+                            {/* Header Row: Empty cell + Days */}
+                            <div className="sticky left-0 bg-white dark:bg-gray-800 border-r dark:border-gray-700 z-20"></div>
+                            {weekDays.map(day => (
+                                <div key={day.toISOString().split('T')[0]} className="text-center font-semibold p-2 border-b border-r dark:border-gray-700 bg-white dark:bg-gray-800 z-10">
+                                    {getDayName(day)} <br /> {day.getDate()}
+                                </div>
+                            ))}
+
+                            {/* Time slots and appointments */}
+                            <div className="contents">
+                                {/* Time labels column */}
+                                <div className="sticky left-0 bg-white dark:bg-gray-800 border-r dark:border-gray-700 z-10 flex flex-col">
+                                    {timeSlots.map(time => (
+                                        <div key={time} className="h-[30px] flex items-center justify-end pr-2 text-xs text-gray-500 border-b border-dashed dark:border-gray-700 -mt-[1px] last:border-b-0">
+                                            {time}
+                                        </div>
+                                    ))}
+                                </div>
+                                {/* Day columns with appointments */}
+                                {weekDays.map(day => (
+                                    <div key={day.toISOString().split('T')[0]} className="relative border-r dark:border-gray-700">
+                                        {/* Background grid lines */}
+                                        {timeSlots.map((time, index) => (
+                                            <div key={index} className="h-[30px] border-b border-dashed dark:border-gray-700 last:border-b-0"></div>
+                                        ))}
+                                        {getAppointmentsForDate(day).map(apt => renderAppointmentBlock(apt, 8))}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </Card>
+            )}
+
+            {view === 'list' && (
                 <Card title="Appointment List">
                     <div className="overflow-x-auto">
                         <table className="w-full text-left">
@@ -475,7 +721,7 @@ const Appointments: React.FC = () => {
                                     const service = services.find(s => s.id === apt.serviceId);
                                     const employee = employees.find(e => e.id === apt.employeeId);
                                     return (
-                                        <tr key={apt.id} className="border-b dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                                        <tr key={apt.id} className="border-b dark:border-gray-700">
                                             <td className="p-2">
                                                 <div className="flex items-center">
                                                     <span>{apt.status === 'Blocked' ? 'Blocked Slot' : customer?.name || 'N/A'}</span>
@@ -507,7 +753,7 @@ const Appointments: React.FC = () => {
                                                         </>
                                                     )}
                                                     <button onClick={() => handleOpenAppointmentDetails(apt)} className="text-teal-600 hover:text-teal-800 dark:hover:text-teal-400" title="View/Edit Details">
-                                                        <span title="Edit"><Edit size={20} /></span>
+                                                        <span title="Edit"><Info size={20} /></span>
                                                     </button>
                                                     {apt.status !== 'Blocked' && apt.status !== 'Cancelled' && (
                                                         <button onClick={() => cancelAppointment(apt.id, 'Manually cancelled')} className="text-red-600 hover:text-red-800 dark:hover:text-red-400" title="Cancel Appointment">
@@ -589,7 +835,7 @@ const Appointments: React.FC = () => {
                                     className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
                                 >
                                     <option value="">Select Service</option>
-                                    {services.filter(s => s.type === 'service').map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                    {services.filter(s => s.type === 'service' && s.isActive).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                                 </select>
                             </div>
                              <div>
@@ -605,6 +851,7 @@ const Appointments: React.FC = () => {
                                     value={newAppointment.room} 
                                     onChange={(e) => setNewAppointment({ ...newAppointment, room: e.target.value })} 
                                     className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
+                                    required={services.find(s => s.id === newAppointment.serviceId)?.roomRequired}
                                 >
                                     <option value="">Select Room</option>
                                     {settings.generalApp.rooms.filter(r => r.isBookable).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
@@ -622,7 +869,7 @@ const Appointments: React.FC = () => {
                                         value={newAppointment.time} 
                                         onChange={(e) => setNewAppointment({ ...newAppointment, time: e.target.value })} 
                                         className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
-                                        step={getServiceDuration(newAppointment.serviceId) * 60} // Set time step to service duration in seconds
+                                        step={getServiceDuration(newAppointment.serviceId) * 60}
                                     />
                                 </div>
                             </div>
@@ -667,7 +914,7 @@ const Appointments: React.FC = () => {
                                     onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, serviceId: e.target.value } : null)} 
                                     className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
                                 >
-                                    {services.filter(s => s.type === 'service').map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                    {services.filter(s => s.type === 'service' && s.isActive).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                                 </select>
                             </div>
                             <div>
@@ -686,6 +933,7 @@ const Appointments: React.FC = () => {
                                     value={selectedAppointment.room || ''} 
                                     onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, room: e.target.value } : null)} 
                                     className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
+                                    required={services.find(s => s.id === selectedAppointment.serviceId)?.roomRequired}
                                 >
                                     <option value="">Select Room</option>
                                     {settings.generalApp.rooms.filter(r => r.isBookable).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
@@ -726,34 +974,49 @@ const Appointments: React.FC = () => {
                                     <option value="No-Show">No-Show</option>
                                 </select>
                             </div>
-                            {(selectedEmployee?.designation === 'Therapist' || selectedEmployee?.designation === 'Manager') && 
-                            (selectedAppointment.status === 'Completed' || new Date(`${selectedAppointment.date}T${selectedAppointment.time}`) < new Date()) && (
-                                <>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Therapist Notes</label>
-                                        <textarea
-                                            value={selectedAppointment.therapistNotes || ''}
-                                            onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, therapistNotes: e.target.value } : null)}
-                                            rows={3}
-                                            className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
-                                            disabled={selectedAppointment.status === 'Cancelled' || selectedAppointment.status === 'Blocked'}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aftercare Instructions</label>
-                                        <textarea
-                                            value={selectedAppointment.aftercareInstructions || ''}
-                                            onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, aftercareInstructions: e.target.value } : null)}
-                                            rows={3}
-                                            className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
-                                            disabled={selectedAppointment.status === 'Cancelled' || selectedAppointment.status === 'Blocked'}
-                                        />
-                                    </div>
-                                </>
-                            )}
+                            {(() => {
+                                const employeeForNotes = employees.find(e => e.id === selectedAppointment.employeeId);
+                                if ((employeeForNotes?.designation === 'Therapist' || employeeForNotes?.designation === 'Manager') && 
+                                    (selectedAppointment.status === 'Completed' || new Date(`${selectedAppointment.date}T${selectedAppointment.time}`) < new Date())) {
+                                    return (
+                                        <>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Therapist Notes</label>
+                                                <textarea
+                                                    value={selectedAppointment.therapistNotes || ''}
+                                                    onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, therapistNotes: e.target.value } : null)}
+                                                    rows={3}
+                                                    className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
+                                                    disabled={selectedAppointment.status === 'Cancelled' || selectedAppointment.status === 'Blocked'}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Aftercare Instructions</label>
+                                                <textarea
+                                                    value={selectedAppointment.aftercareInstructions || ''}
+                                                    onChange={(e) => setSelectedAppointment(prev => prev ? { ...prev, aftercareInstructions: e.target.value } : null)}
+                                                    rows={3}
+                                                    className="w-full p-2 border rounded dark:bg-gray-700 dark:border-gray-600"
+                                                    disabled={selectedAppointment.status === 'Cancelled' || selectedAppointment.status === 'Blocked'}
+                                                />
+                                            </div>
+                                        </>
+                                    );
+                                }
+                                return null;
+                            })()}
                         </div>
                         <div className="mt-6 flex justify-end space-x-4">
                             <button onClick={handleCloseEditModal} className="px-4 py-2 bg-gray-200 dark:bg-gray-600 rounded-lg">Cancel</button>
+                            {selectedAppointment.status !== 'Blocked' && selectedAppointment.status !== 'Completed' && selectedAppointment.status !== 'Cancelled' && (
+                                <button 
+                                    onClick={handleGenerateInvoiceFromAppointment} 
+                                    className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
+                                    title="Generate Invoice & Mark as Completed"
+                                >
+                                    Generate Invoice
+                                </button>
+                            )}
                             <button onClick={() => cancelAppointment(selectedAppointment.id, 'Manually cancelled')} className="px-4 py-2 bg-red-600 text-white rounded-lg">Cancel Appointment</button>
                             <button onClick={() => handleRescheduleAppointment(selectedAppointment)} className="px-4 py-2 bg-blue-600 text-white rounded-lg">Reschedule</button>
                             <button onClick={handleUpdateAppointment} className="px-4 py-2 bg-teal-600 text-white rounded-lg">Save Changes</button>
@@ -874,6 +1137,10 @@ const Appointments: React.FC = () => {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {invoiceToPrint && (
+                <InvoiceDisplayModal invoice={invoiceToPrint} onClose={() => setInvoiceToPrint(null)} />
             )}
         </div>
     );

@@ -17,7 +17,7 @@ const BarcodeDisplay: React.FC<{ value: string }> = ({ value }) => {
 };
 
 const BarcodeSettings: React.FC = () => {
-  const { settings, setSettings, services } = useAppContext();
+  const { settings, setSettings, services, updateService } = useAppContext();
   const [localBarcodeSettings, setLocalBarcodeSettings] = useState<BarcodeSettingsType>(settings.barcode);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [currentBarcodeValue, setCurrentBarcodeValue] = useState('');
@@ -33,9 +33,9 @@ const BarcodeSettings: React.FC = () => {
   const handleProductSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const productId = e.target.value;
     setSelectedProductId(productId);
-    const existingBarcode = localBarcodeSettings.productBarcodes.find(pb => pb.productId === productId);
-    if (existingBarcode) {
-      setCurrentBarcodeValue(existingBarcode.barcodeValue);
+    const selectedProduct = products.find(p => p.id === productId);
+    if (selectedProduct?.barcodeValue) {
+      setCurrentBarcodeValue(selectedProduct.barcodeValue);
     } else {
       // Generate a simple placeholder barcode value
       setCurrentBarcodeValue(`PROD-${productId.slice(-4)}-${Date.now().toString().slice(-4)}`);
@@ -48,19 +48,13 @@ const BarcodeSettings: React.FC = () => {
       return;
     }
 
-    setLocalBarcodeSettings(prev => {
-      const existingIndex = prev.productBarcodes.findIndex(pb => pb.productId === selectedProductId);
-      let updatedBarcodes;
-      if (existingIndex > -1) {
-        updatedBarcodes = prev.productBarcodes.map((pb, idx) =>
-          idx === existingIndex ? { ...pb, barcodeValue: currentBarcodeValue } : pb
-        );
-      } else {
-        updatedBarcodes = [...prev.productBarcodes, { productId: selectedProductId, barcodeValue: currentBarcodeValue }];
-      }
-      return { ...prev, productBarcodes: updatedBarcodes };
-    });
-    alert(`Barcode ${currentBarcodeValue} assigned to product.`);
+    const productToUpdate = services.find(s => s.id === selectedProductId);
+    if (productToUpdate && productToUpdate.type === 'product') {
+        updateService({ ...productToUpdate, barcodeValue: currentBarcodeValue });
+        alert(`Barcode ${currentBarcodeValue} assigned to product ${productToUpdate.name}.`);
+    } else {
+        alert('Selected item is not a valid product or not found.');
+    }
   };
 
   const handlePrintLabels = () => {
@@ -193,26 +187,27 @@ const BarcodeSettings: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {localBarcodeSettings.productBarcodes.length > 0 ? (
-                localBarcodeSettings.productBarcodes.map((pb, index) => {
-                  const product = products.find(p => p.id === pb.productId);
+              {products.filter(p => p.barcodeValue).map((product, index) => { // Filter products that actually have a barcode
                   return (
-                    <tr key={index} className="border-b dark:border-gray-700">
-                      <td className="p-2">{product?.name || 'Unknown Product'}</td>
-                      <td className="p-2 font-mono text-xs">{pb.barcodeValue}</td>
+                    <tr key={product.id} className="border-b dark:border-gray-700">
+                      <td className="p-2">{product.name}</td>
+                      <td className="p-2 font-mono text-xs">{product.barcodeValue}</td>
                       <td className="p-2">
-                        <button onClick={() => { setSelectedProductId(pb.productId); setCurrentBarcodeValue(pb.barcodeValue); }} className="text-blue-500 hover:text-blue-700 mr-2">Edit</button>
+                        <button onClick={() => { setSelectedProductId(product.id); setCurrentBarcodeValue(product.barcodeValue!); }} className="text-blue-500 hover:text-blue-700 mr-2">Edit</button>
                         <button onClick={() => {
-                            setLocalBarcodeSettings(prev => ({
-                                ...prev,
-                                productBarcodes: prev.productBarcodes.filter((_, i) => i !== index)
-                            }));
+                            // Clear the barcode value for this product
+                            updateService({...product, barcodeValue: undefined});
+                            if (selectedProductId === product.id) { // If currently editing this product, clear inputs
+                                setSelectedProductId('');
+                                setCurrentBarcodeValue('');
+                            }
                         }} className="text-red-500 hover:text-red-700">Remove</button>
                       </td>
                     </tr>
                   );
                 })
-              ) : (
+              }
+              {products.filter(p => p.barcodeValue).length === 0 && (
                 <tr>
                   <td colSpan={3} className="p-4 text-center text-gray-500">No products linked to barcodes yet.</td>
                 </tr>

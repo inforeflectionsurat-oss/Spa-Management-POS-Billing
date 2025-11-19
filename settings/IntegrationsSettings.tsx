@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import Card from '../components/Card';
-import { useAppContext } from '../contexts/AppContext'; // Fix: Import useAppContext
+import { useAppContext } from '../contexts/AppContext';
 import { Puzzle, RefreshCw, ShoppingBag, Code, MessageSquare, CreditCard, CalendarDays, BarChart2, Mail, Link, Copy } from 'lucide-react';
-import type { IntegrationsSettings as IntegrationsSettingsType, Integration } from '../types';
+import type { IntegrationsSettings as IntegrationsSettingsType, Integration, TallyIntegration, ShopifyIntegration, APIAndWebhooks, WhatsAppIntegration, GoogleCalendarIntegration, GoogleAnalyticsIntegration, EmailSmtpIntegration, PaymentGatewayConfig } from '../types';
 
 const ToggleSwitch: React.FC<{ label: string; description?: string; checked: boolean; onChange: (checked: boolean) => void; name: string; }> = ({ label, description, checked, onChange, name }) => (
     <label htmlFor={name} className="flex items-center justify-between cursor-pointer p-3 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md">
@@ -50,18 +50,55 @@ const IntegrationsSettings: React.FC = () => {
   const bookingUrl = 'https://zenithspa.book.online/xyz123';
   const embedCode = `<iframe src="${bookingUrl}" width="100%" height="600" style="border:none;"></iframe>`;
 
-  const handleIntegrationToggle = (integrationKey: keyof IntegrationsSettingsType, checked: boolean) => {
+  // Fix: Refactor handleIntegrationToggle to use generics for better type inference and safety.
+  const handleIntegrationToggle = <
+    K extends Exclude<keyof IntegrationsSettingsType, 'neExtensions' | 'paymentGatewayIntegration'>
+  >(
+    integrationKey: K,
+    checked: boolean
+  ) => {
+    setLocalIntegrationsSettings(prev => {
+      const currentIntegration = prev[integrationKey];
+      // Added explicit type assertion for `currentIntegration` to ensure it's treated as an object type for spreading.
+      const updatedIntegration = {
+        ...(currentIntegration as Integration), // Explicitly cast to Integration
+        enabled: checked,
+      };
+      return {
+        ...prev,
+        [integrationKey]: updatedIntegration as IntegrationsSettingsType[K],
+      };
+    });
+  };
+
+  // Fix: Refactor handleInputChange to use generics for better type inference and safety, removing 'as any'.
+  const handleInputChange = <
+    K extends keyof IntegrationsSettingsType,
+    F extends keyof IntegrationsSettingsType[K]
+  >(
+    integrationKey: K,
+    field: F,
+    value: IntegrationsSettingsType[K][F] // Ensure value type matches field type if possible, or use `any`
+  ) => {
     setLocalIntegrationsSettings(prev => ({
       ...prev,
-      // Fix: Provide a default full Integration object for spreading to prevent "Spread types may only be created from object types" error
-      [integrationKey]: { id: '', name: '', enabled: false, ...(prev[integrationKey] || {}), enabled: checked } as any, 
+      [integrationKey]: {
+        ...prev[integrationKey], // This is safe, prev[integrationKey] is always an object
+        [field]: value,
+      } as IntegrationsSettingsType[K], // Cast to the specific integration type for the key
     }));
   };
 
-  const handleInputChange = (integrationKey: keyof IntegrationsSettingsType, field: string, value: any) => {
+  const handleNestedPaymentGatewayInputChange = (gatewayName: keyof IntegrationsSettingsType['paymentGatewayIntegration'], field: 'apiKey' | 'secretKey', value: string) => {
     setLocalIntegrationsSettings(prev => ({
-      ...prev,
-      [integrationKey]: { ...(prev[integrationKey] as any), [field]: value },
+        ...prev,
+        paymentGatewayIntegration: {
+            ...prev.paymentGatewayIntegration,
+            [gatewayName]: {
+                ...prev.paymentGatewayIntegration[gatewayName],
+                [field]: value,
+            } as PaymentGatewayConfig, // Explicitly cast to PaymentGatewayConfig
+        },
     }));
   };
 
@@ -70,7 +107,7 @@ const IntegrationsSettings: React.FC = () => {
       ...prev,
       paymentGatewayIntegration: {
         ...prev.paymentGatewayIntegration,
-        [gatewayKey]: { ...prev.paymentGatewayIntegration[gatewayKey], enabled: checked },
+        [gatewayKey]: { ...(prev.paymentGatewayIntegration[gatewayKey] as PaymentGatewayConfig), enabled: checked },
       },
     }));
   };
@@ -89,8 +126,8 @@ const IntegrationsSettings: React.FC = () => {
       <h2 className="text-2xl font-bold mb-4">Integrations</h2>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Fix: Explicitly cast Lucide icon element to `unknown` first, then to `React.ReactNode` */}
-        <Card title="Online Booking & Appointments" icon={Link as unknown as React.ReactNode}>
+        {/* Fix: Explicitly pass the rendered Lucide icon element to `icon` prop */}
+        <Card title="Online Booking & Appointments" icon={<Link size={20} />}>
             <p className="mb-4 text-gray-700 dark:text-gray-300">Allow customers to book appointments directly from your website.</p>
             <div className="space-y-4">
                 <ToggleSwitch
@@ -139,8 +176,8 @@ const IntegrationsSettings: React.FC = () => {
           )}
         </IntegrationCard>
 
-        {/* Fix: Explicitly cast Lucide icon component to `unknown` first, then to `React.ReactNode` */}
-        <Card title="NE (New Extensions)" icon={Puzzle as unknown as React.ReactNode}>
+        {/* Fix: Explicitly pass the rendered Lucide icon element to `icon` prop */}
+        <Card title="NE (New Extensions)" icon={<Puzzle size={20} />}>
           <p className="text-gray-700 dark:text-gray-300 mb-2">{localIntegrationsSettings.neExtensions.description}</p>
           <a href={localIntegrationsSettings.neExtensions.marketplaceLink} target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline flex items-center text-sm">
             Explore NE Marketplace <Link size={16} className="ml-1" />
@@ -174,8 +211,8 @@ const IntegrationsSettings: React.FC = () => {
         <IntegrationCard
           title="API & Webhooks"
           icon={Code}
-          integration={{ ...(localIntegrationsSettings.apiAndWebhooks || {} as any), name: 'API', id: 'api', enabled: true }} // Always enabled conceptually
-          onToggle={() => {}} // No toggle for this conceptual integration
+          integration={localIntegrationsSettings.apiAndWebhooks}
+          onToggle={(checked) => handleIntegrationToggle('apiAndWebhooks', checked)} // Re-added toggle for consistency, though it's always enabled in initial state
         >
           <div className="space-y-3">
             <div>
@@ -213,7 +250,7 @@ const IntegrationsSettings: React.FC = () => {
           )}
         </IntegrationCard>
 
-        <Card title="Payment Gateway Integration" icon={CreditCard}>
+        <Card title="Payment Gateway Integration" icon={<CreditCard size={20} />}>
             <p className="mb-4 text-gray-700 dark:text-gray-300">Integrate with various payment gateways for online transactions.</p>
             <div className="space-y-4">
                 {Object.entries(localIntegrationsSettings.paymentGatewayIntegration).filter(([key]) => !['onlineDepositsEnabled', 'autoPaymentMatchingEnabled'].includes(key)).map(([key, gateway]) => (
@@ -231,11 +268,11 @@ const IntegrationsSettings: React.FC = () => {
                             <div className="space-y-2 pt-2 border-t dark:border-gray-600">
                                 <div>
                                     <label className="block text-xs font-medium mb-1">API Key</label>
-                                    <input type="text" value={gateway.apiKey || ''} onChange={(e) => handleInputChange('paymentGatewayIntegration', key, { ...gateway, apiKey: e.target.value })} className="w-full p-1 border rounded dark:bg-gray-600 dark:border-gray-500" />
+                                    <input type="text" value={gateway.apiKey || ''} onChange={(e) => handleNestedPaymentGatewayInputChange(key as keyof IntegrationsSettingsType['paymentGatewayIntegration'], 'apiKey', e.target.value)} className="w-full p-1 border rounded dark:bg-gray-600 dark:border-gray-500" />
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium mb-1">Secret Key</label>
-                                    <input type="password" value={gateway.secretKey || ''} onChange={(e) => handleInputChange('paymentGatewayIntegration', key, { ...gateway, secretKey: e.target.value })} className="w-full p-1 border rounded dark:bg-gray-600 dark:border-gray-500" />
+                                    <input type="password" value={gateway.secretKey || ''} onChange={(e) => handleNestedPaymentGatewayInputChange(key as keyof IntegrationsSettingsType['paymentGatewayIntegration'], 'secretKey', e.target.value)} className="w-full p-1 border rounded dark:bg-gray-600 dark:border-gray-500" />
                                 </div>
                             </div>
                         )}
@@ -258,8 +295,8 @@ const IntegrationsSettings: React.FC = () => {
             </div>
         </Card>
 
-        {/* Fix: Explicitly cast Lucide icon component to `unknown` first, then to `React.ReactNode` */}
-        <Card title="Other Integrations" icon={Puzzle as unknown as React.ReactNode}>
+        {/* Fix: Explicitly pass the rendered Lucide icon element to `icon` prop */}
+        <Card title="Other Integrations" icon={<Puzzle size={20} />}>
           <div className="space-y-4">
             <IntegrationCard
               title="Google Calendar"

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useAppContext } from '../contexts/AppContext';
 import Card from '../components/Card';
 import type { Invoice, Customer, Appointment, Service } from '../types';
-import { TrendingUp, Users, UserCheck, Package, FileText, Banknote, Calendar, AlertTriangle } from 'lucide-react';
+import { TrendingUp, Users, UserCheck, Package, FileText, Banknote, Calendar, AlertTriangle, FlaskConical, History } from 'lucide-react';
 
 type Period = 'today' | 'week' | 'month' | 'all';
 
@@ -74,18 +74,23 @@ const Reports: React.FC = () => {
         let totalCommission = 0;
         filteredInvoices.forEach(inv => {
             inv.items.forEach(item => {
-                if(item.employeeId) {
-                    const employee = employees.find(e => e.id === item.employeeId);
-                    if(employee && employee.employmentType === 'commission' && typeof employee.commissionRate === 'number') {
-                        totalCommission += item.price * employee.commissionRate;
-                    }
+                const service = services.find(s => s.id === item.serviceId);
+                const employee = employees.find(e => e.id === item.employeeId);
+
+                if (employee && employee.employmentType === 'commission' && service) {
+                    // Use commission details from service if available, otherwise fallback to employee's general rate
+                    const commissionRate = service.commissionType === 'percentage' 
+                        ? (service.commissionValue ?? 0) 
+                        : (service.commissionType === 'fixed' ? (service.commissionValue ?? 0) / service.price : (employee.commissionRate ?? 0));
+                    
+                    totalCommission += item.price * commissionRate;
                 }
             });
         });
 
         const totalExpenses = expenses.reduce((sum, p) => sum + p.amount, 0);
         
-        const netProfit = totalRevenue - totalTax - totalCommission - totalExpenses - totalDiscounts;
+        const netProfit = totalRevenue - totalCommission - totalExpenses - totalDiscounts; // Tax is part of revenue calculation for net profit
 
         const totalItemsSold = filteredInvoices.reduce((sum, inv) => sum + inv.items.length, 0);
         const averageInvoiceValue = filteredInvoices.length > 0 ? totalRevenue / filteredInvoices.length : 0;
@@ -94,7 +99,7 @@ const Reports: React.FC = () => {
             profitAndLoss: { totalRevenue, totalTax, totalDiscounts, totalCommission, totalExpenses, netProfit },
             salesOverview: { totalInvoices: filteredInvoices.length, totalItemsSold, averageInvoiceValue }
         };
-    }, [filteredInvoices, employees, expenses]);
+    }, [filteredInvoices, employees, expenses, services]);
     
     const topSpendingCustomers = useMemo(() => {
         const customerTotals: Record<string, { customer: Customer | {id: string, name: string}; total: number }> = {};
@@ -123,9 +128,14 @@ const Reports: React.FC = () => {
             inv.items.forEach(item => {
                 if(item.employeeId && performance[item.employeeId]) {
                     const employee = employees.find(e => e.id === item.employeeId);
-                    if (employee) {
-                        if (employee.employmentType === 'commission' && typeof employee.commissionRate === 'number') {
-                            performance[item.employeeId].commission += item.price * employee.commissionRate;
+                    const service = services.find(s => s.id === item.serviceId);
+                    if (employee && service) {
+                        if (employee.employmentType === 'commission') {
+                            const commissionRate = service.commissionType === 'percentage' 
+                                ? (service.commissionValue ?? 0) 
+                                : (service.commissionType === 'fixed' ? (service.commissionValue ?? 0) / service.price : (employee.commissionRate ?? 0));
+                            
+                            performance[item.employeeId].commission += item.price * commissionRate;
                         }
                         performance[item.employeeId].services += 1;
                         performance[item.employeeId].revenue += item.price;
@@ -134,14 +144,14 @@ const Reports: React.FC = () => {
             });
         });
         return Object.values(performance).sort((a, b) => b.revenue - a.revenue);
-    }, [filteredInvoices, employees]);
+    }, [filteredInvoices, employees, services]);
     
     const productSalesReport = useMemo(() => {
-        const productSales: Record<string, { name: string; quantity: number; revenue: number }> = {};
+        const productSales: Record<string, { name: string; quantity: number; revenue: number; purchaseCost: number }> = {};
         
         const productList = services.filter(s => s.type === 'product');
         productList.forEach(p => {
-            productSales[p.id] = { name: p.name, quantity: 0, revenue: 0 };
+            productSales[p.id] = { name: p.name, quantity: 0, revenue: 0, purchaseCost: 0 };
         });
 
         filteredInvoices.forEach(inv => {
@@ -150,6 +160,7 @@ const Reports: React.FC = () => {
                 if (service && service.type === 'product' && productSales[service.id]) {
                     productSales[service.id].quantity += 1;
                     productSales[service.id].revenue += item.price;
+                    productSales[service.id].purchaseCost += (service.purchasePrice || 0);
                 }
             });
         });
@@ -175,11 +186,24 @@ const Reports: React.FC = () => {
     }, [filteredAppointments, services]);
     
     const inventoryReport = useMemo(() => {
-        const lowStockThreshold = 5;
-        const lowStockItems = services.filter(s => s.type === 'product' && s.stock !== undefined && s.stock <= lowStockThreshold);
+        // Use reorderLevel from each product
+        const lowStockItems = services.filter(s => s.type === 'product' && typeof s.stock === 'number' && typeof s.reorderLevel === 'number' && s.stock <= s.reorderLevel && s.isActive);
         return { lowStockItems };
     }, [services]);
 
+    const expiringProducts = useMemo(() => {
+        const today = new Date();
+        const next90Days = new Date();
+        next90Days.setDate(today.getDate() + 90);
+
+        return services.filter(s => 
+            s.type === 'product' && 
+            s.expiryDate && 
+            s.isActive &&
+            new Date(s.expiryDate) > today && 
+            new Date(s.expiryDate) <= next90Days
+        ).sort((a, b) => new Date(a.expiryDate!).getTime() - new Date(b.expiryDate!).getTime());
+    }, [services]);
 
     return (
         <div className="space-y-6">
@@ -283,13 +307,14 @@ const Reports: React.FC = () => {
                         <div className="overflow-x-auto max-h-60">
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b dark:border-gray-600">
-                                    <tr><th className="p-2">Product</th><th className="p-2 text-right">Stock Left</th></tr>
+                                    <tr><th className="p-2">Product</th><th className="p-2 text-right">Stock Left</th><th className="p-2 text-right">Reorder Level</th></tr>
                                 </thead>
                                 <tbody>
                                 {inventoryReport.lowStockItems.map(item => (
                                     <tr key={item.id} className="border-b dark:border-gray-700">
                                         <td className="p-2">{item.name}</td>
                                         <td className="p-2 text-right font-bold text-red-500">{item.stock}</td>
+                                        <td className="p-2 text-right">{item.reorderLevel}</td>
                                     </tr>
                                 ))}
                                 </tbody>
@@ -333,7 +358,9 @@ const Reports: React.FC = () => {
                                 <tr>
                                     <th className="p-2">Product</th>
                                     <th className="p-2 text-right">Qty Sold</th>
-                                    <th className="p-2 text-right">Total Revenue</th>
+                                    <th className="p-2 text-right">Revenue</th>
+                                    <th className="p-2 text-right">Purchase Cost</th>
+                                    <th className="p-2 text-right">Profit</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -342,11 +369,13 @@ const Reports: React.FC = () => {
                                         <td className="p-2 font-medium">{prod.name}</td>
                                         <td className="p-2 text-right">{prod.quantity}</td>
                                         <td className="p-2 text-right font-semibold text-green-600 dark:text-green-400">{defaultCurrencySymbol}{prod.revenue.toFixed(2)}</td>
+                                        <td className="p-2 text-right">{defaultCurrencySymbol}{prod.purchaseCost.toFixed(2)}</td>
+                                        <td className="p-2 text-right font-semibold text-blue-600 dark:text-blue-400">{defaultCurrencySymbol}{(prod.revenue - prod.purchaseCost).toFixed(2)}</td>
                                     </tr>
                                 ))}
                                 {productSalesReport.length === 0 && (
                                     <tr>
-                                        <td colSpan={3} className="text-center p-4 text-gray-500">No products sold in this period.</td>
+                                        <td colSpan={5} className="text-center p-4 text-gray-500">No products sold in this period.</td>
                                     </tr>
                                 )}
                             </tbody>
@@ -354,6 +383,65 @@ const Reports: React.FC = () => {
                     </div>
                 </Card>
             </div>
+            
+            <Card title="Expiring Products" icon={<FlaskConical className="text-orange-500" />}>
+                {expiringProducts.length > 0 ? (
+                    <div className="overflow-x-auto max-h-60">
+                        <table className="w-full text-left text-sm">
+                            <thead className="border-b dark:border-gray-600">
+                                <tr><th className="p-2">Product</th><th className="p-2 text-right">Expiry Date</th><th className="p-2 text-right">Stock</th></tr>
+                            </thead>
+                            <tbody>
+                                {expiringProducts.map(item => (
+                                    <tr key={item.id} className="border-b dark:border-gray-700">
+                                        <td className="p-2">{item.name}</td>
+                                        <td className="p-2 text-right font-bold text-orange-500">{item.expiryDate ? new Date(item.expiryDate).toLocaleDateString() : 'N/A'}</td>
+                                        <td className="p-2 text-right">{item.stock}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">No products expiring in the next 90 days.</p>
+                )}
+            </Card>
+
+            <Card title="Attendance History (Summary)" icon={<History />}>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">Summary of employee attendance for the selected period.</p>
+                <div className="overflow-x-auto max-h-80">
+                    <table className="w-full text-left text-sm">
+                        <thead className="border-b dark:border-gray-600 sticky top-0 bg-white dark:bg-gray-800">
+                            <tr>
+                                <th className="p-2">Employee</th>
+                                <th className="p-2 text-center">Present</th>
+                                <th className="p-2 text-center">Late</th>
+                                <th className="p-2 text-center">Absent</th>
+                                <th className="p-2 text-center">Leave</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {employees.map(employee => {
+                                const employeeAttendance = getFilteredDataByDate(employee.attendanceRecords, period, customStartDate, customEndDate);
+                                const presentCount = employeeAttendance.filter(a => a.status === 'Present').length;
+                                const lateCount = employeeAttendance.filter(a => a.status === 'Late').length;
+                                const absentCount = employeeAttendance.filter(a => a.status === 'Absent').length;
+                                const leaveCount = employeeAttendance.filter(a => a.status === 'Leave').length;
+
+                                return (
+                                    <tr key={employee.id} className="border-b dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                                        <td className="p-2 font-medium">{employee.name}</td>
+                                        <td className="p-2 text-center">{presentCount}</td>
+                                        <td className="p-2 text-center">{lateCount}</td>
+                                        <td className="p-2 text-center">{absentCount}</td>
+                                        <td className="p-2 text-center">{leaveCount}</td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            </Card>
         </div>
     );
 };

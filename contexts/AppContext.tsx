@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode, useMemo, useCallback } from 'react';
-import type { Customer, Service, Employee, Invoice, Appointment, Expense, AppSettings, Membership, MembershipUsage, CompanyDetailsSettings, UserProfileSettings, UserRoleManagementSettings, GeneralAppSettings, ThermalPrintSettings, BarcodeSettings, SignatureSettings, AutomationSettings, BanksPaymentSettings, IntegrationsSettings, SocialLinksSettings, User, Role, BankAccount, Integration, ReminderConfig, BusinessHour, Holiday, EmployeeAttendance, EmployeeLeaveApplication, InvoiceItem, Room } from '../types';
+import type { Customer, Service, Employee, Invoice, Appointment, Expense, AppSettings, Membership, MembershipUsage, CompanyDetailsSettings, UserProfileSettings, UserRoleManagementSettings, GeneralAppSettings, ThermalPrintSettings, BarcodeSettings, SignatureSettings, AutomationSettings, BanksPaymentSettings, IntegrationsSettings, SocialLinksSettings, User, Role, BankAccount, Integration, ReminderConfig, BusinessHour, Holiday, EmployeeAttendance, EmployeeLeaveApplication, InvoiceItem, Room, ServiceCategory, ServiceSubCategory, ProductCategory, ConsumableItem } from '../types';
 
 interface AppContextType {
   customers: Customer[];
@@ -20,10 +20,17 @@ interface AppContextType {
   setMemberships: React.Dispatch<React.SetStateAction<Membership[]>>;
   membershipUsages: MembershipUsage[];
   setMembershipUsages: React.Dispatch<React.SetStateAction<MembershipUsage[]>>;
+  serviceCategories: ServiceCategory[]; // New
+  setServiceCategories: React.Dispatch<React.SetStateAction<ServiceCategory[]>>; // New
+  serviceSubCategories: ServiceSubCategory[]; // New
+  setServiceSubCategories: React.Dispatch<React.SetStateAction<ServiceSubCategory[]>>; // New
+  productCategories: ProductCategory[]; // New
+  setProductCategories: React.Dispatch<React.SetStateAction<ProductCategory[]>>; // New
   addInvoice: (invoice: Omit<Invoice, 'id'>) => Invoice;
   addCustomer: (customer: Omit<Customer, 'id' | 'loyaltyPoints'>) => Customer;
   updateCustomer: (updatedCustomer: Customer) => void;
   addService: (service: Omit<Service, 'id'>) => Service;
+  updateService: (updatedService: Service) => void; // New
   addMembershipUsage: (usage: Omit<MembershipUsage, 'id'>) => void;
   updateEmployee: (updatedEmployee: Employee) => void;
   markEmployeeAttendance: (employeeId: string, status: EmployeeAttendance['status'], checkInTime?: string, checkOutTime?: string) => void;
@@ -31,6 +38,7 @@ interface AppContextType {
   updateAppointment: (updatedAppointment: Appointment) => void;
   cancelAppointment: (appointmentId: string, reason?: string) => void;
   blockTimeSlot: (employeeId: string | null, roomId: string | null, date: string, startTime: string, endTime: string, reason: string) => void;
+  completeAppointmentAndGenerateInvoice: (appointmentId: string) => Invoice | null; // New
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -46,6 +54,9 @@ interface InitialDataType {
   settings: AppSettings;
   memberships: Membership[];
   membershipUsages: MembershipUsage[];
+  serviceCategories: ServiceCategory[]; // New
+  serviceSubCategories: ServiceSubCategory[]; // New
+  productCategories: ProductCategory[]; // New
 }
 
 const defaultThermalPrintSettings: ThermalPrintSettings = {
@@ -87,6 +98,18 @@ const initialRooms: Room[] = [
   { id: 'ROOM-003', name: 'Harmony Nook', capacity: 1, isBookable: true },
 ];
 
+const initialServiceCategories: ServiceCategory[] = [
+  { id: 'CAT-MASSAGE', name: 'Massage', color: '#4CAF50', icon: 'Massage' },
+  { id: 'CAT-FACIAL', name: 'Facial', color: '#2196F3', icon: 'Sparkles' },
+  { id: 'CAT-THERAPY', name: 'Therapy', color: '#FF9800', icon: 'Leaf' },
+];
+
+const initialProductCategories: ProductCategory[] = [
+  { id: 'PROD-OIL', name: 'Oils' },
+  { id: 'PROD-CREAM', name: 'Creams' },
+  { id: 'PROD-RETAIL', name: 'Retail Items' },
+];
+
 const initialData: InitialDataType = {
     customers: [
         { id: 'CUST-001', name: 'Alice Johnson', phone: '555-0101', email: 'alice.j@example.com', dob: '1985-04-20', gender: 'Female', notes: 'Prefers quiet environment.', medicalHistory: 'No known allergies.', photos: [], referralSource: 'Website', loyaltyPoints: 150, isMember: true, membershipId: 'MEM-001', membershipExpiry: new Date(new Date().setMonth(new Date().getMonth() + 1)).toISOString(), membershipNumber: 'ZNTH-001' },
@@ -94,11 +117,12 @@ const initialData: InitialDataType = {
         { id: 'CUST-003', name: 'Charlie Brown', phone: '555-0103', email: 'charlie.b@example.com', dob: '1978-01-01', gender: 'Other', notes: 'Loves deep tissue massages.', medicalHistory: 'Back pain issues.', photos: [], referralSource: 'Social Media', loyaltyPoints: 200, isMember: false },
     ],
     services: [
-        { id: 'SERV-001', name: 'Swedish Massage (60 min)', price: 80, type: 'service', defaultDurationMinutes: 60 },
-        { id: 'SERV-002', name: 'Deep Tissue Massage (60 min)', price: 95, type: 'service', defaultDurationMinutes: 60 },
-        { id: 'SERV-003', name: 'Aromatherapy Facial', price: 70, type: 'service', defaultDurationMinutes: 75 },
-        { id: 'PROD-001', name: 'Organic Lavender Oil', price: 25, type: 'product', stock: 50 },
-        { id: 'PACK-001', name: 'Relaxation Package', price: 140, type: 'package', packageItems: ['SERV-001', 'PROD-001'] },
+        { id: 'SERV-001', name: 'Swedish Massage (60 min)', price: 80, type: 'service', defaultDurationMinutes: 60, categoryId: 'CAT-MASSAGE', isActive: true, commissionType: 'percentage', commissionValue: 0.25, roomRequired: true, description: 'Relaxing full-body massage.', taxRate: 5 },
+        { id: 'SERV-002', name: 'Deep Tissue Massage (60 min)', price: 95, type: 'service', defaultDurationMinutes: 60, categoryId: 'CAT-MASSAGE', isActive: true, commissionType: 'percentage', commissionValue: 0.30, roomRequired: true, description: 'Targets deep muscle knots.', taxRate: 5 },
+        { id: 'SERV-003', name: 'Aromatherapy Facial', price: 70, type: 'service', defaultDurationMinutes: 75, categoryId: 'CAT-FACIAL', isActive: true, commissionType: 'percentage', commissionValue: 0.20, roomRequired: true, description: 'Rejuvenating facial with essential oils.', taxRate: 5, consumables: [{productId: 'PROD-001', quantity: 1}] },
+        { id: 'PROD-001', name: 'Organic Lavender Oil (10ml)', price: 25, type: 'product', stock: 50, purchasePrice: 10, productCategoryId: 'PROD-OIL', supplier: 'AromaSuppliers', reorderLevel: 10, unit: 'ml', isActive: true, taxRate: 10, barcodeValue: 'B001' },
+        { id: 'PROD-002', name: 'Hydrating Face Mask', price: 15, type: 'product', stock: 30, purchasePrice: 5, productCategoryId: 'PROD-CREAM', supplier: 'SkinCareDist', reorderLevel: 5, unit: 'pcs', isActive: true, taxRate: 10, expiryDate: '2025-12-31', barcodeValue: 'B002' },
+        { id: 'PACK-001', name: 'Relaxation Package', price: 140, type: 'package', packageItems: ['SERV-001', 'PROD-001'], isActive: true, description: 'Swedish Massage + Lavender Oil.', taxRate: 5 },
     ],
     employees: [
         { id: 'EMP-001', name: 'Clara Oswald', phone: '555-0301', email: 'clara.oswald@zenith.com', gender: 'Female', address: '101 Time Rd, London', designation: 'Therapist', profilePhoto: null, employmentType: 'commission', commissionRate: 0.20, attendanceRecords: [], leaveBalance: { 'sick': 10, 'casual': 15, 'annual': 20 }, leaveApplications: [] },
@@ -122,6 +146,9 @@ const initialData: InitialDataType = {
         { id: 'EXP-001', description: 'Monthly rent for premises', payee: 'City Properties Inc.', amount: 2500, date: new Date().toISOString(), category: 'Rent' },
         { id: 'EXP-002', description: 'Restock of essential oils', payee: 'Spa Essentials Co.', amount: 500, date: new Date().toISOString(), category: 'Supplies' }
     ],
+    serviceCategories: initialServiceCategories, // New
+    serviceSubCategories: [], // New
+    productCategories: initialProductCategories, // New
     settings: {
         vatRate: 5, // 5%
         companyDetails: {
@@ -174,6 +201,7 @@ const initialData: InitialDataType = {
           nextInvoiceNumber: 1001,
           enableGlobalNotifications: true,
           rooms: initialRooms, // Initial rooms
+          isTaxInclusive: true, // New field, default to true
         },
         thermalPrint: defaultThermalPrintSettings,
         barcode: {
@@ -212,7 +240,8 @@ const initialData: InitialDataType = {
           tallyIntegration: { id: 'TI-001', name: 'Tally', enabled: false, autoExportFinancialData: false },
           neExtensions: { description: 'Plugin for advanced analytics and additional add-ons.', marketplaceLink: 'https://zenithspa.ne/marketplace' },
           shopifyIntegration: { id: 'SI-001', name: 'Shopify', enabled: false, storeUrl: '', productSyncEnabled: false, orderTrackingEnabled: false },
-          apiAndWebhooks: { apiKey: 'ZENITH_API_KEY_PLACEHOLDER', webhooks: [] },
+          // Fix: Add 'enabled: true' to apiAndWebhooks initialization as it now extends Integration
+          apiAndWebhooks: { id: 'API-001', name: 'API & Webhooks', enabled: true, apiKey: 'ZENITH_API_KEY_PLACEHOLDER', webhooks: [] },
           whatsappIntegration: { id: 'WI-001', name: 'WhatsApp', enabled: false, defaultTemplates: 'Hi {customerName}, your appointment is confirmed.' },
           paymentGatewayIntegration: {
             razorpay: { id: 'PG-RZ-001', name: 'Razorpay', enabled: false },
@@ -248,6 +277,9 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<AppSettings>(initialData.settings);
   const [memberships, setMemberships] = useState<Membership[]>(initialData.memberships);
   const [membershipUsages, setMembershipUsages] = useState<MembershipUsage[]>(initialData.membershipUsages);
+  const [serviceCategories, setServiceCategories] = useState<ServiceCategory[]>(initialData.serviceCategories); // New
+  const [serviceSubCategories, setServiceSubCategories] = useState<ServiceSubCategory[]>(initialData.serviceSubCategories); // New
+  const [productCategories, setProductCategories] = useState<ProductCategory[]>(initialData.productCategories); // New
 
 
   // Memoized values for stability
@@ -261,14 +293,48 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
         nextInvoiceNumber: prevSettings.generalApp.nextInvoiceNumber + 1,
       },
     }));
+    // Use the *updated* nextInvoiceNumber from settings to ensure it's unique
+    const currentNextInvoiceNumber = settings.generalApp.nextInvoiceNumber; // Capture current value
     const newInvoice: Invoice = {
       ...invoice,
-      id: `${settings.generalApp.invoicePrefix}${settings.generalApp.nextInvoiceNumber}`,
+      id: `${settings.generalApp.invoicePrefix}${currentNextInvoiceNumber}`,
       date: new Date().toISOString(),
     };
     setInvoices(prev => [...prev, newInvoice]);
+
+    // STOCK DEDUCTION LOGIC
+    setServices(prevServices => {
+      const updatedServices = [...prevServices];
+      newInvoice.items.forEach(invoiceItem => {
+        const serviceIndex = updatedServices.findIndex(s => s.id === invoiceItem.serviceId);
+        if (serviceIndex !== -1) {
+          const service = updatedServices[serviceIndex];
+          // Deduct stock for products
+          if (service.type === 'product' && typeof service.stock === 'number' && service.stock > 0) {
+            updatedServices[serviceIndex] = { ...service, stock: service.stock - 1 };
+          }
+          // Deduct consumables for services
+          if (service.type === 'service' && service.consumables && service.consumables.length > 0) {
+            service.consumables.forEach(consumable => {
+              const consumedProductIndex = updatedServices.findIndex(p => p.id === consumable.productId && p.type === 'product');
+              if (consumedProductIndex !== -1) {
+                const consumedProduct = updatedServices[consumedProductIndex];
+                if (typeof consumedProduct.stock === 'number' && consumedProduct.stock >= consumable.quantity) {
+                  updatedServices[consumedProductIndex] = { ...consumedProduct, stock: consumedProduct.stock - consumable.quantity };
+                } else {
+                  console.warn(`Insufficient stock for consumable ${consumedProduct.name} (needed: ${consumable.quantity}, available: ${consumedProduct.stock})`);
+                  // Optionally, prevent invoice creation or alert user
+                }
+              }
+            });
+          }
+        }
+      });
+      return updatedServices;
+    });
+
     return newInvoice;
-  }, [setInvoices, setSettings, settings.generalApp.invoicePrefix, settings.generalApp.nextInvoiceNumber]);
+  }, [setInvoices, setServices, setSettings, settings.generalApp.invoicePrefix, settings.generalApp.nextInvoiceNumber]);
 
 
   const addCustomer = useCallback((customer: Omit<Customer, 'id' | 'loyaltyPoints'>): Customer => {
@@ -297,14 +363,34 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const newService: Service = {
       ...service,
       id: `${service.type.toUpperCase()}-${Date.now()}`,
+      isActive: true, // Default to active
       // Ensure specific fields are correctly set or undefined based on type
       stock: service.type === 'product' ? (service.stock || 0) : undefined,
+      purchasePrice: service.type === 'product' ? (service.purchasePrice || 0) : undefined,
+      productCategoryId: service.type === 'product' ? (service.productCategoryId || undefined) : undefined,
+      supplier: service.type === 'product' ? (service.supplier || undefined) : undefined,
+      reorderLevel: service.type === 'product' ? (service.reorderLevel || 0) : undefined,
+      barcodeValue: service.type === 'product' ? (service.barcodeValue || undefined) : undefined,
+      unit: service.type === 'product' ? (service.unit || undefined) : undefined,
+      expiryDate: service.type === 'product' ? (service.expiryDate || null) : undefined,
+      
       packageItems: service.type === 'package' ? (service.packageItems || []) : undefined,
+
+      categoryId: service.type === 'service' ? (service.categoryId || undefined) : undefined,
+      subCategoryId: service.type === 'service' ? (service.subCategoryId || undefined) : undefined,
       defaultDurationMinutes: service.type === 'service' ? (service.defaultDurationMinutes || settings.generalApp.appointmentDefaultDurationMinutes) : undefined,
+      commissionType: service.type === 'service' ? (service.commissionType || 'percentage') : undefined,
+      commissionValue: service.type === 'service' ? (service.commissionValue || 0) : undefined,
+      roomRequired: service.type === 'service' ? (service.roomRequired || false) : undefined,
+      consumables: service.type === 'service' ? (service.consumables || []) : undefined,
     };
     setServices(prev => [...prev, newService]);
     return newService;
   }, [setServices, settings.generalApp.appointmentDefaultDurationMinutes]);
+
+  const updateService = useCallback((updatedService: Service) => { // New
+    setServices(prev => prev.map(s => s.id === updatedService.id ? updatedService : s));
+  }, [setServices]);
 
   const addMembershipUsage = useCallback((usage: Omit<MembershipUsage, 'id'>) => {
     const newUsage: MembershipUsage = {
@@ -394,6 +480,72 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     alert(`Time slot blocked from ${startTime} to ${endTime} on ${date} for ${employeeId || 'N/A'} in room ${roomId || 'N/A'}.`);
   }, [setAppointments]);
 
+  // New function: Complete appointment and generate invoice
+  const completeAppointmentAndGenerateInvoice = useCallback((appointmentId: string): Invoice | null => {
+    const apt = appointments.find(a => a.id === appointmentId);
+    if (!apt) {
+        console.error(`Appointment with ID ${appointmentId} not found.`);
+        return null;
+    }
+
+    const customer = customers.find(c => c.id === apt.customerId);
+    const service = services.find(s => s.id === apt.serviceId);
+    const employee = employees.find(e => e.id === apt.employeeId);
+
+    if (!customer || !service || !employee) {
+        console.error(`Missing data for appointment ${appointmentId}: customer, service, or employee not found.`);
+        return null;
+    }
+
+    // Mark appointment as completed
+    updateAppointment({ ...apt, status: 'Completed' });
+
+    // Prepare invoice items
+    const invoiceItems: InvoiceItem[] = [{
+        serviceId: service.id,
+        employeeId: employee.id,
+        price: service.price,
+    }];
+
+    // Recalculate invoice totals (assuming default discount and VAT settings)
+    const rawSubtotal = service.price; // For a single service appointment
+    const effectiveTaxRate = settings.vatRate / 100;
+    const isTaxInclusive = settings.generalApp.isTaxInclusive;
+
+    let calculatedTaxAmount = 0;
+    let finalTotal = 0;
+
+    if (isTaxInclusive) {
+        calculatedTaxAmount = rawSubtotal * effectiveTaxRate / (1 + effectiveTaxRate);
+        finalTotal = rawSubtotal;
+    } else {
+        calculatedTaxAmount = rawSubtotal * effectiveTaxRate;
+        finalTotal = rawSubtotal + calculatedTaxAmount;
+    }
+
+    // Fix: Add the missing 'date' property to the object passed to addInvoice
+    const newInvoice = addInvoice({
+        customerId: customer.id,
+        customerName: customer.name,
+        items: invoiceItems,
+        subtotal: rawSubtotal,
+        discount: 0, // Assume no discount when generating directly from appointment for simplicity
+        taxAmount: calculatedTaxAmount,
+        total: finalTotal,
+        date: new Date().toISOString(), // Added missing date property
+        paymentMode: 'credit', // Default to credit, user can update on billing page
+    });
+
+    // Update customer loyalty points (if applicable)
+    if (customer && finalTotal > 0) {
+        const pointsToAdd = Math.floor(finalTotal / 10);
+        updateCustomer({ ...customer, loyaltyPoints: customer.loyaltyPoints + pointsToAdd });
+    }
+
+    return newInvoice;
+}, [appointments, customers, services, employees, settings.vatRate, settings.generalApp.isTaxInclusive, addInvoice, updateAppointment, updateCustomer]);
+
+
   const contextValue = useMemo(() => ({
     customers, setCustomers,
     services, setServices,
@@ -404,10 +556,14 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     settings: memoizedSettings, setSettings,
     memberships, setMemberships,
     membershipUsages, setMembershipUsages,
+    serviceCategories, setServiceCategories, // New
+    serviceSubCategories, setServiceSubCategories, // New
+    productCategories, setProductCategories, // New
     addInvoice,
     addCustomer,
     updateCustomer,
     addService,
+    updateService, // New
     addMembershipUsage,
     updateEmployee,
     markEmployeeAttendance,
@@ -415,6 +571,7 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     updateAppointment,
     cancelAppointment,
     blockTimeSlot,
+    completeAppointmentAndGenerateInvoice, // New
   }), [
     customers, setCustomers,
     services, setServices,
@@ -425,10 +582,14 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     memoizedSettings, setSettings,
     memberships, setMemberships,
     membershipUsages, setMembershipUsages,
+    serviceCategories, setServiceCategories, // New
+    serviceSubCategories, setServiceSubCategories, // New
+    productCategories, setProductCategories, // New
     addInvoice,
     addCustomer,
     updateCustomer,
     addService,
+    updateService, // New
     addMembershipUsage,
     updateEmployee,
     markEmployeeAttendance,
@@ -436,6 +597,7 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     updateAppointment,
     cancelAppointment,
     blockTimeSlot,
+    completeAppointmentAndGenerateInvoice, // New
   ]);
 
   return (

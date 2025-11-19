@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useAppContext } from '../contexts/AppContext';
 import type { InvoiceItem, Customer, Invoice, Employee } from '../types';
-import { PlusCircle, Trash2, X, CreditCard, Landmark, Smartphone, DollarSign, Plus } from 'lucide-react';
+import { PlusCircle, Trash2, X, CreditCard, Landmark, Smartphone, DollarSign, Plus, FileDown, MessageSquare } from 'lucide-react';
 import ThermalReceipt from '../components/ThermalReceipt';
 
 type SellableItem = {
@@ -123,11 +123,11 @@ const Billing: React.FC = () => {
   });
   const [customerSearch, setCustomerSearch] = useState('');
 
-  const { defaultCurrencySymbol } = settings.generalApp;
+  const { defaultCurrencySymbol, isTaxInclusive } = settings.generalApp;
 
   const sellableItems = useMemo<SellableItem[]>(() => {
     const allItems: SellableItem[] = [
-        ...services,
+        ...services.filter(s => s.isActive), // Only show active services/products
         ...memberships.map(m => ({
             id: m.id,
             name: m.name,
@@ -159,20 +159,36 @@ const Billing: React.FC = () => {
 
   useEffect(() => {
     if (isMemberDiscountApplied) {
-      const memberDiscount = subtotal * 0.10;
+      const memberDiscount = subtotal * 0.10; // 10% discount for members
       setDiscount(memberDiscount);
     } else if (isGuest || !selectedCustomer?.isMember) {
       setDiscount(0);
     }
   }, [isMemberDiscountApplied, subtotal, isGuest, selectedCustomer]);
 
+  // Handle printing once invoiceToPrint is set
   useEffect(() => {
     if (invoiceToPrint) {
-        const timer = setTimeout(() => {
-            window.print();
-            setInvoiceToPrint(null);
-        }, 100);
-        return () => clearTimeout(timer);
+      const printReceipt = () => {
+        const printableContent = document.querySelector('.printable-receipt');
+        if (printableContent) {
+          const originalBody = document.body.innerHTML;
+          // Temporarily set body to only the receipt for printing
+          document.body.innerHTML = printableContent.innerHTML;
+          window.print();
+          // Restore original body content
+          document.body.innerHTML = originalBody;
+          // Re-mount the React app after printing (optional, but good practice if the UI completely disappears)
+          // This requires some advanced state management if the root element is directly manipulated.
+          // For simplicity here, we assume the React app re-renders correctly or will be reloaded.
+        } else {
+          window.print(); // Fallback if printable-receipt is not found
+        }
+      };
+
+      // Small delay to ensure modal is rendered before printing
+      const timer = setTimeout(printReceipt, 100);
+      return () => clearTimeout(timer);
     }
   }, [invoiceToPrint]);
 
@@ -188,6 +204,16 @@ const Billing: React.FC = () => {
             return;
         }
     }
+
+    // Check stock for products
+    if (item.type === 'product') {
+        const productInServices = services.find(s => s.id === item.id);
+        if (productInServices && typeof productInServices.stock === 'number' && productInServices.stock <= 0) {
+            alert(`"${item.name}" is out of stock.`);
+            return;
+        }
+    }
+
     const newItem: CartItemType = {
         serviceId: item.id,
         employeeId: '',
@@ -196,7 +222,7 @@ const Billing: React.FC = () => {
         type: item.type,
     };
     setCart(prevCart => [...prevCart, newItem]);
-  }, [cart, isGuest]);
+  }, [cart, isGuest, services]);
 
   const removeFromCart = useCallback((index: number) => {
     setCart(prevCart => prevCart.filter((_, i) => i !== index));
@@ -241,6 +267,32 @@ const Billing: React.FC = () => {
     setSelectedCustomerId(createdCustomer.id);
   }, [addCustomer, newCustomer]);
 
+  const calculateInvoiceTotals = useCallback((cartItems: CartItemType[], currentDiscount: number) => {
+    const rawSubtotal = cartItems.reduce((sum, item) => sum + item.price, 0);
+    const taxableAmount = rawSubtotal - currentDiscount;
+    const effectiveTaxRate = settings.vatRate / 100;
+  
+    let calculatedTaxAmount = 0;
+    let finalTotal = 0;
+  
+    if (isTaxInclusive) {
+      // If prices are tax inclusive, tax needs to be extracted from the total
+      calculatedTaxAmount = taxableAmount * effectiveTaxRate / (1 + effectiveTaxRate);
+      finalTotal = taxableAmount; // Total is already inclusive of tax
+    } else {
+      // If prices are tax exclusive, tax is added to the subtotal (after discount)
+      calculatedTaxAmount = taxableAmount * effectiveTaxRate;
+      finalTotal = taxableAmount + calculatedTaxAmount;
+    }
+  
+    return {
+      subtotal: rawSubtotal,
+      taxAmount: calculatedTaxAmount,
+      total: finalTotal,
+    };
+  }, [settings.vatRate, isTaxInclusive]);
+  
+
   const handleCreateInvoice = useCallback((paymentMode: Invoice['paymentMode']) => {
     setShowPaymentModal(false);
     
@@ -248,8 +300,7 @@ const Billing: React.FC = () => {
     const customerName = customer ? customer.name : 'Guest Customer';
     const customerIdForInvoice = customer ? customer.id : null;
 
-    const taxAmount = (subtotal - discount) * (settings.vatRate / 100);
-    const total = subtotal - discount + taxAmount;
+    const { subtotal, taxAmount, total } = calculateInvoiceTotals(cart, discount);
     
     if (customer && total > 0) {
       const pointsToAdd = Math.floor(total / 10);
@@ -294,7 +345,7 @@ const Billing: React.FC = () => {
     setDiscount(0);
     setSelectedCustomerId('guest');
     setCustomerSearch('');
-  }, [addInvoice, cart, customers, discount, memberships, selectedCustomer, setCustomers, settings.vatRate, subtotal]);
+  }, [addInvoice, cart, customers, discount, memberships, selectedCustomer, setCustomers, calculateInvoiceTotals]);
   
   const handleSelectCustomer = useCallback((customer: Customer) => {
     setSelectedCustomerId(customer.id);
@@ -337,9 +388,18 @@ const Billing: React.FC = () => {
     }
   }, []);
   
-  const taxAmount = (subtotal - discount) * (settings.vatRate / 100);
-  const total = subtotal - discount + taxAmount;
+  const { subtotal: displaySubtotal, taxAmount: displayTaxAmount, total: displayTotal } = calculateInvoiceTotals(cart, discount);
 
+  const handleShareAsPdf = useCallback(() => {
+    alert("Generating PDF (Conceptual)");
+    // In a real app: use a PDF generation library (e.g., html2canvas + jsPDF)
+    // or send invoice data to a backend endpoint for PDF generation.
+  }, []);
+
+  const handleShareViaWhatsapp = useCallback(() => {
+    alert("Sharing invoice via WhatsApp (Conceptual)");
+    // In a real app: integrate with WhatsApp Business API or create a share link.
+  }, []);
 
   return (
     <>
@@ -448,7 +508,7 @@ const Billing: React.FC = () => {
 
           <div className="mt-auto pt-4 border-t dark:border-gray-600">
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between"><span>Subtotal</span><span>{defaultCurrencySymbol}{subtotal.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>Subtotal</span><span>{defaultCurrencySymbol}{displaySubtotal.toFixed(2)}</span></div>
               <div className="flex justify-between items-center">
                 <span>Discount</span>
                 <input type="number" 
@@ -458,8 +518,8 @@ const Billing: React.FC = () => {
                       disabled={isMemberDiscountApplied}
                 />
               </div>
-              <div className="flex justify-between"><span>Tax ({settings.vatRate}%)</span><span>{defaultCurrencySymbol}{taxAmount.toFixed(2)}</span></div>
-              <div className="flex justify-between text-lg font-bold text-teal-500"><span>Total</span><span>{defaultCurrencySymbol}{total.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>Tax ({settings.vatRate}%)</span><span>{defaultCurrencySymbol}{displayTaxAmount.toFixed(2)}</span></div>
+              <div className="flex justify-between text-lg font-bold text-teal-500"><span>Total</span><span>{defaultCurrencySymbol}{displayTotal.toFixed(2)}</span></div>
             </div>
             <button onClick={handleInitiatePayment} className="w-full mt-4 bg-teal-600 text-white p-3 rounded-lg font-bold hover:bg-teal-700 transition">
               Generate Invoice & Print
@@ -468,13 +528,35 @@ const Billing: React.FC = () => {
         </div>
       </div>
       {invoiceToPrint && (
-        <div className="printable-receipt">
-            <ThermalReceipt invoice={invoiceToPrint} settings={settings} services={services} employees={employees}/>
+        <div className="fixed inset-0 bg-black bg-opacity-75 flex justify-center items-center z-50 p-4">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl relative w-full max-w-sm overflow-hidden flex flex-col items-center">
+                <div className="p-6 w-full text-center">
+                    <h3 className="text-2xl font-bold text-green-600 mb-2">Invoice Generated!</h3>
+                    <p className="text-gray-700 dark:text-gray-300 mb-4">Invoice ID: <span className="font-semibold">{invoiceToPrint.id}</span></p>
+                    <div className="printable-receipt border-t border-b border-gray-200 dark:border-gray-700 py-4 w-full"> {/* Ensure printable-receipt takes full width here */}
+                        <ThermalReceipt invoice={invoiceToPrint} settings={settings} services={services} employees={employees}/>
+                    </div>
+                    <div className="flex flex-col space-y-3 mt-6 w-full">
+                        <button onClick={() => window.print()} className="w-full bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition">
+                            Print Receipt Again
+                        </button>
+                        <button onClick={handleShareAsPdf} className="w-full bg-indigo-600 text-white p-3 rounded-lg font-bold hover:bg-indigo-700 transition flex items-center justify-center space-x-2">
+                            <FileDown size={20} /><span>Share as PDF</span>
+                        </button>
+                        <button onClick={handleShareViaWhatsapp} className="w-full bg-green-500 text-white p-3 rounded-lg font-bold hover:bg-green-600 transition flex items-center justify-center space-x-2">
+                            <MessageSquare size={20} /><span>Share via WhatsApp</span>
+                        </button>
+                        <button onClick={() => setInvoiceToPrint(null)} className="w-full bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-gray-200 p-3 rounded-lg font-bold hover:bg-gray-400 dark:hover:bg-gray-600 transition">
+                            Done
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
       )}
       {showPaymentModal && (
         <PaymentModal 
-            total={total}
+            total={displayTotal}
             onClose={() => setShowPaymentModal(false)}
             onSelectPayment={handleCreateInvoice}
             defaultCurrencySymbol={defaultCurrencySymbol}

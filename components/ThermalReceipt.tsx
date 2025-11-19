@@ -10,10 +10,15 @@ interface ThermalReceiptProps {
 
 const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, settings, services, employees }) => {
   const { thermalPrint: thermalPrintSettings, companyDetails } = settings;
-  const { defaultCurrencySymbol } = settings.generalApp;
+  const { defaultCurrencySymbol, isTaxInclusive } = settings.generalApp;
   const fontStyle = { fontFamily: "'Source Code Pro', monospace" };
 
   const companyLogoToUse = thermalPrintSettings.companyLogo || companyDetails.logo;
+
+  const displaySubtotal = isTaxInclusive ? invoice.total / (1 + (settings.vatRate / 100)) : invoice.subtotal;
+  const displayTaxableAmount = invoice.subtotal - invoice.discount;
+  const displayTax = invoice.taxAmount;
+  const displayTotal = invoice.total;
 
   return (
     <div className="bg-white text-black p-4 max-w-xs mx-auto" style={fontStyle}>
@@ -81,7 +86,7 @@ const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, settings, serv
       
       <div className="border-t border-black border-dashed mt-2 pt-1 text-xs space-y-1">
         <div className="flex justify-between">
-            <span>Subtotal:</span>
+            <span>Subtotal ({isTaxInclusive ? 'Inclusive of Tax' : 'Exclusive of Tax'}):</span>
             <span>{defaultCurrencySymbol}{invoice.subtotal.toFixed(2)}</span>
         </div>
          <div className="flex justify-between">

@@ -177,6 +177,15 @@ const GeneralAppSettings: React.FC = () => {
               <option value="Hindi">Hindi</option>
             </select>
           </div>
+          <div className="md:col-span-2">
+            <ToggleSwitch
+              label="Prices are Tax Inclusive"
+              description="If enabled, prices entered for services/products already include VAT/Tax. If disabled, VAT/Tax will be added on top of the prices."
+              name="isTaxInclusive"
+              checked={localGeneralSettings.isTaxInclusive}
+              onChange={(checked) => setLocalGeneralSettings(prev => ({ ...prev, isTaxInclusive: checked }))}
+            />
+          </div>
         </div>
       </Card>
 
