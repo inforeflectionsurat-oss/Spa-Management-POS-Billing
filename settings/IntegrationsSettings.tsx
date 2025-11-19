@@ -59,9 +59,9 @@ const IntegrationsSettings: React.FC = () => {
   ) => {
     setLocalIntegrationsSettings(prev => {
       const currentIntegration = prev[integrationKey];
-      // Added explicit type assertion for `currentIntegration` to ensure it's treated as an object type for spreading.
+      // Fix: Removed unnecessary type assertion in spread, as currentIntegration is already an object type.
       const updatedIntegration = {
-        ...(currentIntegration as Integration), // Explicitly cast to Integration
+        ...currentIntegration,
         enabled: checked,
       };
       return {
@@ -73,12 +73,12 @@ const IntegrationsSettings: React.FC = () => {
 
   // Fix: Refactor handleInputChange to use generics for better type inference and safety, removing 'as any'.
   const handleInputChange = <
-    K extends keyof IntegrationsSettingsType,
+    K extends Exclude<keyof IntegrationsSettingsType, 'neExtensions' | 'paymentGatewayIntegration'>, // Exclude these as they are not toggled or have different structures
     F extends keyof IntegrationsSettingsType[K]
   >(
     integrationKey: K,
     field: F,
-    value: IntegrationsSettingsType[K][F] // Ensure value type matches field type if possible, or use `any`
+    value: IntegrationsSettingsType[K][F] // Ensure value type matches field type if possible
   ) => {
     setLocalIntegrationsSettings(prev => ({
       ...prev,

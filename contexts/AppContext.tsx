@@ -39,6 +39,7 @@ interface AppContextType {
   cancelAppointment: (appointmentId: string, reason?: string) => void;
   blockTimeSlot: (employeeId: string | null, roomId: string | null, date: string, startTime: string, endTime: string, reason: string) => void;
   completeAppointmentAndGenerateInvoice: (appointmentId: string) => Invoice | null; // New
+  generatePreviewBill: (appointmentId: string) => Invoice | null; // New
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -545,6 +546,61 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     return newInvoice;
 }, [appointments, customers, services, employees, settings.vatRate, settings.generalApp.isTaxInclusive, addInvoice, updateAppointment, updateCustomer]);
 
+  // New function: Generate a preview bill (does not persist or modify state)
+  const generatePreviewBill = useCallback((appointmentId: string): Invoice | null => {
+    const apt = appointments.find(a => a.id === appointmentId);
+    if (!apt) {
+        console.error(`Appointment with ID ${appointmentId} not found.`);
+        return null;
+    }
+
+    const customer = customers.find(c => c.id === apt.customerId);
+    const service = services.find(s => s.id === apt.serviceId);
+    const employee = employees.find(e => e.id === apt.employeeId);
+
+    if (!customer || !service || !employee) {
+        console.error(`Missing data for appointment ${appointmentId}: customer, service, or employee not found.`);
+        return null;
+    }
+
+    const invoiceItems: InvoiceItem[] = [{
+        serviceId: service.id,
+        employeeId: employee.id,
+        price: service.price,
+    }];
+
+    const rawSubtotal = service.price; // For a single service appointment
+    const effectiveTaxRate = settings.vatRate / 100;
+    const isTaxInclusive = settings.generalApp.isTaxInclusive;
+
+    let calculatedTaxAmount = 0;
+    let finalTotal = 0;
+
+    if (isTaxInclusive) {
+        calculatedTaxAmount = rawSubtotal * effectiveTaxRate / (1 + effectiveTaxRate);
+        finalTotal = rawSubtotal;
+    } else {
+        calculatedTaxAmount = rawSubtotal * effectiveTaxRate;
+        finalTotal = rawSubtotal + calculatedTaxAmount;
+    }
+
+    // Create a temporary invoice object for preview purposes
+    const previewInvoice: Invoice = {
+        id: `PREVIEW-${Date.now()}`, // Temporary ID
+        customerId: customer.id,
+        customerName: customer.name,
+        items: invoiceItems,
+        subtotal: rawSubtotal,
+        discount: 0, // Assume no discount for preview simplicity
+        taxAmount: calculatedTaxAmount,
+        total: finalTotal,
+        date: new Date().toISOString(), // Current date/time for the preview
+        paymentMode: 'credit', // Default mode for preview
+    };
+
+    return previewInvoice;
+  }, [appointments, customers, services, employees, settings.vatRate, settings.generalApp.isTaxInclusive]);
+
 
   const contextValue = useMemo(() => ({
     customers, setCustomers,
@@ -572,6 +628,7 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     cancelAppointment,
     blockTimeSlot,
     completeAppointmentAndGenerateInvoice, // New
+    generatePreviewBill, // New
   }), [
     customers, setCustomers,
     services, setServices,
@@ -598,6 +655,7 @@ const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     cancelAppointment,
     blockTimeSlot,
     completeAppointmentAndGenerateInvoice, // New
+    generatePreviewBill, // New
   ]);
 
   return (

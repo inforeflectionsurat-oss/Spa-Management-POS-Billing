@@ -4,7 +4,7 @@ import type { Appointment, Customer, Service, Invoice, Employee } from '../types
 import Card from '../components/Card';
 import ThermalReceipt from '../components/ThermalReceipt'; // Import ThermalReceipt
 import { generateSmsContent } from '../services/geminiService';
-import { Calendar as CalendarIcon, List, Mail, Sparkles, Plus, X, RefreshCw, Edit, Ban, CheckCircle, Clock, Info, Slash, User, Sun, CalendarDays, FileDown, MessageSquare } from 'lucide-react';
+import { Calendar as CalendarIcon, List, Mail, Sparkles, Plus, X, RefreshCw, Edit, Ban, CheckCircle, Clock, Info, Slash, User, Sun, CalendarDays, FileDown, MessageSquare, ReceiptText } from 'lucide-react';
 
 interface AppointmentFormState {
     customerId: string;
@@ -54,7 +54,7 @@ const timeSlots = generateTimeSlots(8, 20, 30); // 8 AM to 8 PM, 30-minute inter
 
 
 const Appointments: React.FC = () => {
-    const { appointments, setAppointments, customers, services, employees, addCustomer, settings, updateAppointment, cancelAppointment, blockTimeSlot, completeAppointmentAndGenerateInvoice } = useAppContext();
+    const { appointments, setAppointments, customers, services, employees, addCustomer, settings, updateAppointment, cancelAppointment, blockTimeSlot, completeAppointmentAndGenerateInvoice, generatePreviewBill } = useAppContext();
     const [view, setView] = useState<ViewMode>('monthCalendar'); // Default to month calendar
     const [currentDate, setCurrentDate] = useState(new Date());
     const [showAddModal, setShowAddModal] = useState(false);
@@ -95,6 +95,7 @@ const Appointments: React.FC = () => {
     });
 
     const [invoiceToPrint, setInvoiceToPrint] = useState<Invoice | null>(null); // State for invoice display modal
+    const [billPreviewData, setBillPreviewData] = useState<Invoice | null>(null); // State for current bill preview modal
 
 
     const filteredCustomers = useMemo(() => {
@@ -411,6 +412,29 @@ const Appointments: React.FC = () => {
         }
     }, [selectedAppointment, completeAppointmentAndGenerateInvoice, handleCloseEditModal]);
 
+    const handleGenerateCurrentBill = useCallback(() => {
+        if (!selectedAppointment || selectedAppointment.status === 'Blocked') {
+            alert('Cannot generate a current bill for a blocked slot or if no appointment is selected.');
+            return;
+        }
+        if (['Completed', 'Cancelled', 'No-Show'].includes(selectedAppointment.status)) {
+            alert(`Appointment status is '${selectedAppointment.status}'. Please use 'Generate Invoice' for completed appointments.`);
+            return;
+        }
+        if (!selectedAppointment.customerId || !selectedAppointment.serviceId || !selectedAppointment.employeeId) {
+            alert('Appointment is missing customer, service, or employee information. Cannot generate current bill.');
+            return;
+        }
+
+        const preview = generatePreviewBill(selectedAppointment.id);
+        if (preview) {
+            setBillPreviewData(preview);
+        } else {
+            alert('Failed to generate current bill preview. Please check appointment details.');
+        }
+    }, [selectedAppointment, generatePreviewBill]);
+
+
     // Calendar & List View Logic
     const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
     const firstDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).getDay();
@@ -522,7 +546,7 @@ const Appointments: React.FC = () => {
         );
     }, [services, customers, getServiceDuration, appointmentStatusClasses, handleOpenAppointmentDetails]);
 
-    // Handle printing once invoiceToPrint is set
+    // Handle printing once invoiceToPrint is set (for FINAL invoices)
     useEffect(() => {
         if (invoiceToPrint) {
             const printReceipt = () => {
@@ -581,6 +605,71 @@ const Appointments: React.FC = () => {
             </div>
         </div>
     );
+
+    // New Bill Preview Modal
+    const BillPreviewModal: React.FC<{ bill: Invoice; onClose: () => void; onFinalize: () => void; }> = ({ bill, onClose, onFinalize }) => {
+        const handlePrintPreview = () => {
+            const printableContent = document.querySelector('.printable-bill-preview');
+            if (printableContent) {
+                const printWindow = window.open('', '', 'height=600,width=400');
+                if (printWindow) {
+                    printWindow.document.write('<html><head><title>Zenith Spa - Current Bill</title>');
+                    // Copy print styles from index.html
+                    printWindow.document.write(`<style>
+                        body { font-family: 'Poppins', sans-serif; }
+                        @media print {
+                          body * { visibility: hidden; }
+                          .printable-receipt, .printable-receipt * { visibility: visible; }
+                          .printable-receipt { position: absolute; left: 0; top: 0; width: 100%; }
+                          .printable-receipt .bg-white.dark\\:bg-gray-800 { background-color: white !important; }
+                          .printable-receipt .text-black { color: black !important; }
+                          .printable-receipt table, .printable-receipt th, .printable-receipt td { color: black !important; border-color: black !important; }
+                          @page { size: 80mm auto; margin: 0; }
+                        }
+                    </style>`);
+                    printWindow.document.write('</head><body>');
+                    printWindow.document.write(printableContent.innerHTML);
+                    printWindow.document.write('</body></html>');
+                    printWindow.document.close();
+                    printWindow.focus();
+                    printWindow.print();
+                    printWindow.close();
+                }
+            } else {
+                window.print(); // Fallback
+            }
+        };
+
+        return (
+            <div className="fixed inset-0 bg-black bg-opacity-75 flex justify-center items-center z-50 p-4">
+                <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl relative w-full max-w-sm overflow-hidden flex flex-col items-center">
+                    <div className="p-6 w-full text-center">
+                        <h3 className="text-2xl font-bold text-teal-600 mb-2">Current Bill Preview</h3>
+                        <p className="text-gray-700 dark:text-gray-300 mb-4">For Appointment: <span className="font-semibold">{selectedAppointment?.id}</span></p>
+                        <div className="printable-bill-preview border-t border-b border-gray-200 dark:border-gray-700 py-4 w-full">
+                            <ThermalReceipt invoice={bill} settings={settings} services={services} employees={employees} />
+                        </div>
+                        <div className="flex flex-col space-y-3 mt-6 w-full">
+                            <button onClick={handlePrintPreview} className="w-full bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition">
+                                Print Current Bill
+                            </button>
+                            <button 
+                                onClick={onFinalize} 
+                                className="w-full bg-green-600 text-white p-3 rounded-lg font-bold hover:bg-green-700 transition flex items-center justify-center space-x-2"
+                                title="Generate Final Invoice & Mark as Completed"
+                            >
+                                <ReceiptText size={20} /><span>Generate Final Invoice</span>
+                            </button>
+                            <button onClick={onClose} className="w-full bg-gray-300 dark:bg-gray-700 text-gray-800 dark:text-gray-200 p-3 rounded-lg font-bold hover:bg-gray-400 dark:hover:bg-gray-600 transition">
+                                Close Preview
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
 
     return (
         <div className="space-y-6">
@@ -1010,9 +1099,18 @@ const Appointments: React.FC = () => {
                             <button onClick={handleCloseEditModal} className="px-4 py-2 bg-gray-200 dark:bg-gray-600 rounded-lg">Cancel</button>
                             {selectedAppointment.status !== 'Blocked' && selectedAppointment.status !== 'Completed' && selectedAppointment.status !== 'Cancelled' && (
                                 <button 
+                                    onClick={handleGenerateCurrentBill} 
+                                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                                    title="Generate Current Bill"
+                                >
+                                    Generate Current Bill
+                                </button>
+                            )}
+                            {selectedAppointment.status !== 'Blocked' && selectedAppointment.status !== 'Completed' && selectedAppointment.status !== 'Cancelled' && (
+                                <button 
                                     onClick={handleGenerateInvoiceFromAppointment} 
                                     className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
-                                    title="Generate Invoice & Mark as Completed"
+                                    title="Generate Final Invoice & Mark as Completed"
                                 >
                                     Generate Invoice
                                 </button>
@@ -1141,6 +1239,23 @@ const Appointments: React.FC = () => {
 
             {invoiceToPrint && (
                 <InvoiceDisplayModal invoice={invoiceToPrint} onClose={() => setInvoiceToPrint(null)} />
+            )}
+
+            {billPreviewData && selectedAppointment && (
+                <BillPreviewModal 
+                    bill={billPreviewData} 
+                    onClose={() => setBillPreviewData(null)}
+                    onFinalize={() => {
+                        handleCloseEditModal(); // Close the edit modal first
+                        const newInvoice = completeAppointmentAndGenerateInvoice(selectedAppointment.id); // Finalize the actual invoice
+                        if (newInvoice) {
+                            setInvoiceToPrint(newInvoice); // Trigger the full invoice display/print flow
+                        } else {
+                            alert('Failed to generate final invoice.');
+                        }
+                        setBillPreviewData(null); // Clear the preview
+                    }} 
+                />
             )}
         </div>
     );
